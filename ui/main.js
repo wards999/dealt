@@ -5,7 +5,8 @@ const VIEWS = { inbox: "Inbox", starred: "Starred", sent: "Sent", all: "All mail
 const REFRESH_SECONDS = 60;
 
 let account = null;
-let view = "inbox";
+let view = "inbox"; // or "label:<ID>"
+let labels = null; // null until Gmail has answered
 let search = "";
 let threads = [];
 let next = null;
@@ -23,7 +24,9 @@ function showWelcome(status, error, ended = false) {
   account = null;
   open = null;
   threads = [];
+  labels = null;
   checked.clear();
+  $("label-menu").close();
   setComposeAccount(null);
   document.title = "Gmail App";
   $("app").hidden = true;
@@ -47,7 +50,9 @@ function showMailbox(a) {
   $("sample-badge").hidden = !a.sample;
   $("sign-out").textContent = a.sample ? "Leave sample" : "Sign out";
   closeThread();
+  labels = null;
   go("inbox");
+  loadLabels();
 }
 
 async function enter(command) {
@@ -75,13 +80,96 @@ async function failed(e) {
 const row = (id) => threads.find((t) => t.id === id);
 const inTrash = () => search ? /in:(trash|anywhere)/i.test(search) : view === "trash";
 
+const labelId = () => view.startsWith("label:") ? view.slice(6) : null;
+const labelOf = (id) => labels?.find((l) => l.id === id);
+const viewName = () => VIEWS[view] ?? labelOf(labelId())?.name ?? "Label";
+/** The current view as the core knows it. */
+const listView = () => labelId() ? { label: labelId() } : view;
+
+/** Orders labels by name, parents first, and works out how to show nesting. */
+function arrange(list) {
+  const parts = (l) => l.name.split("/");
+  const names = new Set(list.map((l) => l.name));
+  const compare = (a, b) => {
+    const [x, y] = [parts(a), parts(b)];
+    for (let i = 0; i < Math.min(x.length, y.length); i++) {
+      const order = x[i].localeCompare(y[i], undefined, { numeric: true });
+      if (order) return order;
+    }
+    return x.length - y.length;
+  };
+  return [...list].sort(compare).map((l) => {
+    const path = parts(l);
+    const parents = path.map((_, i) => path.slice(0, i).join("/")).filter((p) => p && names.has(p));
+    return { ...l, depth: parents.length, short: parents.length ? l.name.slice(parents.at(-1).length + 1) : l.name };
+  });
+}
+
+async function loadLabels() {
+  const from = account;
+  try {
+    const list = await invoke("labels");
+    if (from !== account) return;
+    labels = arrange(list);
+  } catch { return; } // The next refresh tries again; the list itself reports trouble.
+  if (labelId() && !labelOf(labelId())) {
+    toast("That label no longer exists");
+    closeThread();
+    return go("inbox");
+  }
+  drawViews();
+  drawList($("list-note").textContent);
+  drawThreadLabels();
+}
+
+function dot(l) {
+  const el = h("span", { class: "dot" });
+  if (l.background_color) el.style.background = l.background_color;
+  return el;
+}
+
+function tags(t) {
+  return (labels ?? []).filter((l) => l.in_list && l.id !== labelId() && t.labels.includes(l.id)).map((l) => {
+    const el = h("span", { class: "tag", title: l.name }, l.name);
+    if (l.background_color && l.text_color) {
+      el.style.background = l.background_color;
+      el.style.color = l.text_color;
+    }
+    return el;
+  });
+}
+
+function rowTags(t) {
+  const all = tags(t);
+  if (!all.length) return null;
+  const more = all.length > 2 ? h("span", { class: "tag", title: all.slice(2).map((e) => e.title).join(", ") }, `+${all.length - 2}`) : null;
+  return h("span", { class: "tags" }, ...all.slice(0, 2), more);
+}
+
+function drawThreadLabels() {
+  if (open) $("thread-labels")?.replaceChildren(...tags(row(open.thread.id) ?? open.summary));
+}
+
+function drawLabels() {
+  const shown = (labels ?? []).filter((l) => l.in_sidebar);
+  $("labels").hidden = !shown.length;
+  $("labels").replaceChildren(...shown.map((l) => {
+    const to = `label:${l.id}`;
+    const el = h("button", { type: "button", title: l.name, "aria-current": !search && to === view ? "page" : null,
+      onclick: () => go(to) }, dot(l), h("span", {}, l.short));
+    el.style.paddingLeft = `${10 + 14 * l.depth}px`;
+    return h("li", {}, el);
+  }));
+}
+
 function drawViews(unread) {
   if (unread !== undefined) drawViews.unread = unread;
   const count = drawViews.unread;
   $("views").replaceChildren(...Object.entries(VIEWS).map(([id, name]) =>
     h("li", {}, h("button", { type: "button", "aria-current": !search && id === view ? "page" : null, onclick: () => go(id) },
       h("span", {}, name), id === "inbox" && count ? h("span", {}, String(count)) : null))));
-  document.title = `${count ? `(${count}) ` : ""}${search ? "Search" : VIEWS[view]} · Gmail App`;
+  document.title = `${count ? `(${count}) ` : ""}${search ? "Search" : viewName()} · Gmail App`;
+  drawLabels();
 }
 
 function who(t) {
@@ -102,7 +190,7 @@ function drawRow(t, i) {
       onclick: (e) => { e.stopPropagation(); act(t.starred ? "unstar" : "star", [t.id]); } }, t.starred ? "★" : "☆"),
     h("span", { class: "who" }, who(t)),
     h("span", { class: "date" }, shortDate(t.date_ms)),
-    h("span", { class: "subject" }, t.subject || "(no subject)"),
+    h("span", { class: "line" }, rowTags(t), h("span", { class: "subject" }, t.subject || "(no subject)")),
     h("span", { class: "snippet" }, t.snippet));
 }
 
@@ -128,6 +216,7 @@ function actionButtons() {
     : button("Move to inbox", () => act("move_to_inbox")),
     place !== "trash" && button("Trash", () => act("trash"), "#"),
     unread ? button("Mark read", () => act("mark_read"), "Shift+I") : button("Mark unread", () => act("mark_unread"), "Shift+U"),
+    button("Label…", chooseLabels, "l"),
   ];
 }
 
@@ -148,7 +237,7 @@ async function load(more = false) {
   const run = ++listRun;
   $("more").disabled = true;
   try {
-    const page = await invoke("list", { view, search, page: more ? next : null });
+    const page = await invoke("list", { view: listView(), search, page: more ? next : null });
     if (run !== listRun) return;
     const known = new Set(threads.map((t) => t.id));
     threads = more ? [...threads, ...page.threads.filter((t) => !known.has(t.id))] : page.threads;
@@ -170,9 +259,10 @@ const countUnread = () => invoke("unread_count").then(drawViews).catch(() => {})
 /** Brings in new mail without losing the place, the selection or loaded pages. */
 async function refresh(quiet) {
   if (!account) return;
+  loadLabels();
   const run = ++listRun;
   try {
-    const page = await invoke("list", { view, search, page: null });
+    const page = await invoke("list", { view: listView(), search, page: null });
     if (run !== listRun) return;
     const at = threads[cursor]?.id;
     const fresh = new Set(page.threads.map((t) => t.id));
@@ -184,6 +274,7 @@ async function refresh(quiet) {
     cursor = threads.findIndex((t) => t.id === at);
     for (const id of checked) if (!row(id)) checked.delete(id);
     drawList();
+    drawThreadLabels();
     countUnread();
     const now = open && row(open.thread.id);
     if (now && now.message_count > open.thread.messages.length) showNewMessageNotice(now);
@@ -261,6 +352,83 @@ async function act(action, ids = targets()) {
   lastUndo = canUndo ? { close, run: undo } : null;
 }
 
+/** Opens the label list for the conversations an action would apply to. */
+function chooseLabels() {
+  // Kept from here on, so a refresh behind the box cannot change what it is for.
+  const chosen = targets().map((id) => row(id) ?? (open?.thread.id === id ? open.summary : null)).filter(Boolean);
+  if (!chosen.length) return;
+  const menu = $("label-menu");
+  const boxes = (labels ?? []).map((l) => {
+    const count = chosen.filter((t) => t.labels.includes(l.id)).length;
+    const input = h("input", { type: "checkbox" });
+    input.checked = count === chosen.length;
+    input.indeterminate = count > 0 && count < chosen.length;
+    return { l, input, before: input.indeterminate ? null : input.checked, el: h("li", {}, h("label", {}, input, dot(l), l.name)) };
+  });
+  const filter = h("input", { type: "search", placeholder: "Find a label", "aria-label": "Find a label", autocomplete: "off", spellcheck: "false" });
+  filter.addEventListener("input", () => {
+    for (const b of boxes) b.el.hidden = !b.l.name.toLowerCase().includes(filter.value.trim().toLowerCase());
+  });
+  filter.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    boxes.find((b) => !b.el.hidden)?.input.focus();
+  });
+  const apply = (e) => {
+    e.preventDefault();
+    menu.close();
+    const changed = boxes.filter((b) => !b.input.indeterminate && b.input.checked !== b.before);
+    const ids = (on) => changed.filter((b) => b.input.checked === on).map((b) => b.l.id);
+    if (changed.length) setLabels(chosen, ids(true), ids(false));
+  };
+  const note = labels ? "You have no labels yet. Create them in Gmail, then refresh here." : "Your labels have not loaded. Refresh, then try again.";
+  menu.replaceChildren(h("form", { onsubmit: apply },
+    h("h2", { id: "label-title" }, chosen.length > 1 ? `Label ${chosen.length} conversations` : "Label conversation"),
+    ...(boxes.length ? [filter, h("ul", {}, ...boxes.map((b) => b.el))] : [h("p", {}, note)]),
+    h("footer", {}, boxes.length ? h("button", { class: "primary" }, "Apply") : null, button("Cancel", () => menu.close()))));
+  menu.showModal();
+}
+
+async function setLabels(chosen, add, remove) {
+  const list = chosen.map((t) => row(t.id) ?? t);
+  // What each one needs to get back to how it was, one request per kind.
+  const back = new Map();
+  for (const t of list) {
+    const change = { add: remove.filter((l) => t.labels.includes(l)), remove: add.filter((l) => !t.labels.includes(l)) };
+    const key = JSON.stringify(change);
+    if (change.add.length || change.remove.length) back.set(key, { change, list: [...(back.get(key)?.list ?? []), t] });
+  }
+  if (!back.size) return;
+  const ids = new Set(list.map((t) => t.id));
+  for (const t of list) t.labels = [...new Set([...t.labels, ...add])].filter((l) => !remove.includes(l));
+  if (open && ids.has(open.thread.id)) open.summary.labels = list.find((t) => t.id === open.thread.id).labels;
+  if (!search && remove.includes(labelId())) {
+    threads = threads.filter((t) => !ids.has(t.id));
+    cursor = Math.min(cursor, threads.length - 1);
+    if (open && ids.has(open.thread.id)) closeThread();
+  }
+  checked.clear();
+  drawList();
+  if (open) { drawThreadBar(); drawThreadLabels(); }
+
+  try {
+    await send({ label: { add, remove } }, list);
+  } catch (e) {
+    await failed(e);
+    return refresh(true);
+  }
+  const undo = async () => {
+    lastUndo = null;
+    try {
+      for (const b of back.values()) await send({ label: b.change }, b.list);
+    } catch (e) { await failed(e); }
+    refresh(true);
+  };
+  lastUndo?.close();
+  const close = toast(list.length > 1 ? `Labels changed: ${list.length} conversations` : "Labels changed", { seconds: 8, actions: { Undo: undo } });
+  lastUndo = { close, run: undo };
+}
+
 function toggle(id) {
   if (!checked.delete(id)) checked.add(id);
   drawList();
@@ -315,8 +483,10 @@ function drawThread() {
   const last = thread.messages.findLastIndex((m) => !m.labels.includes("DRAFT"));
   const parts = thread.messages.map((m, i) =>
     drawMessage(m, i === last || thread.messages.length === 1 || m.labels.includes("UNREAD"), i === last));
-  $("thread").replaceChildren(h("div", { class: "bar" }), h("h2", {}, thread.subject || "(no subject)"), ...parts);
+  $("thread").replaceChildren(h("div", { class: "bar" }), h("h2", {}, thread.subject || "(no subject)"),
+    h("div", { class: "tags", id: "thread-labels" }), ...parts);
   drawThreadBar();
+  drawThreadLabels();
   const newest = parts[last];
   if (last > 0) newest.scrollIntoView();
   else $("thread").scrollTop = 0;
@@ -400,7 +570,7 @@ async function saveFile(m, a, from) {
 // ---------- Keyboard ----------
 
 const HELP = [["j / k", "Next / previous"], ["o or Enter", "Open"], ["u or Esc", "Back to list"], ["x", "Select"],
-  ["e", "Archive"], ["#", "Trash"], ["s", "Star"], ["z", "Undo"], ["Shift+I / Shift+U", "Mark read / unread"], ["c", "Compose"],
+  ["e", "Archive"], ["#", "Trash"], ["s", "Star"], ["l", "Label"], ["z", "Undo"], ["Shift+I / Shift+U", "Mark read / unread"], ["c", "Compose"],
   ["r / a / f", "Reply / all / forward"], ["Ctrl+Enter", "Send"], ["/", "Search"], ["g then i, s, t, a", "Inbox, starred, sent, all"],
   ["Ctrl+R", "Refresh"], ["?", "This list"]];
 
@@ -421,7 +591,7 @@ function move(step) {
 
 let afterG = 0;
 function keys(e) {
-  if (!account || $("help").open) return;
+  if (!account || document.querySelector("dialog[open]")) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r" || e.key === "F5") {
     e.preventDefault();
     return refresh();
@@ -449,6 +619,7 @@ function keys(e) {
     x: () => threads[cursor] && toggle(threads[cursor].id),
     e: () => act("archive"), "#": () => view !== "trash" && act("trash"), Delete: () => view !== "trash" && act("trash"),
     s: () => act(at.every((t) => t.starred) ? "unstar" : "star"),
+    l: chooseLabels,
     I: () => act("mark_read"), U: () => act("mark_unread"),
     z: () => { if (lastUndo) { lastUndo.close(); lastUndo.run(); } },
     c: () => compose(), r: last && (() => compose("reply", last)), a: last && (() => compose("reply_all", last)), f: last && (() => compose("forward", last)),

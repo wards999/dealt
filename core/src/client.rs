@@ -19,7 +19,7 @@ const PARALLEL: usize = 8;
 const KEEP_SUMMARIES: usize = 2000;
 const KEEP_MESSAGES: usize = 300;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum View {
     Inbox,
@@ -28,9 +28,11 @@ pub enum View {
     All,
     Spam,
     Trash,
+    /// One of the user's own labels, by ID.
+    Label(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
     Archive,
@@ -41,6 +43,21 @@ pub enum Action {
     Unstar,
     MarkRead,
     MarkUnread,
+    /// Label IDs to put on and take off the whole conversation.
+    Label { add: Vec<String>, remove: Vec<String> },
+}
+
+/// A label the user made. Gmail's own, such as INBOX, are views instead.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Label {
+    pub id: String,
+    /// Nested labels have their parents in the name: `Home/Repairs`.
+    pub name: String,
+    pub text_color: Option<String>,
+    pub background_color: Option<String>,
+    /// Gmail's own settings for hiding a label from the sidebar or the list.
+    pub in_sidebar: bool,
+    pub in_list: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -104,7 +121,8 @@ impl Client {
         let mut query = vec![("maxResults", PAGE_SIZE.to_string())];
         let mut in_trash = false;
         if search.is_empty() {
-            let label = match view {
+            let label = match &view {
+                View::Label(id) => Some(id.as_str()),
                 View::Inbox => Some("INBOX"),
                 View::Starred => Some("STARRED"),
                 View::Sent => Some("SENT"),
@@ -169,6 +187,27 @@ impl Client {
         Ok(summary)
     }
 
+    pub async fn labels(&self) -> Result<Vec<Label>> {
+        let found = self.get("labels".into(), vec![]).await?;
+        let text = |v: &Value| v.as_str().map(String::from);
+        Ok(found["labels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|l| l["type"] == "user")
+            .filter_map(|l| {
+                Some(Label {
+                    id: text(&l["id"])?,
+                    name: text(&l["name"])?,
+                    text_color: text(&l["color"]["textColor"]),
+                    background_color: text(&l["color"]["backgroundColor"]),
+                    in_sidebar: l["labelListVisibility"] != "labelHide",
+                    in_list: l["messageListVisibility"] != "hide",
+                })
+            })
+            .collect())
+    }
+
     pub async fn unread_count(&self) -> Result<u64> {
         let label = self.get("labels/INBOX".into(), vec![]).await?;
         Ok(label["threadsUnread"].as_u64().unwrap_or(0))
@@ -227,10 +266,13 @@ impl Client {
     }
 
     /// `last_message` is the one a star or "unread" is put on, as Gmail does.
-    pub async fn act(&self, action: Action, thread_id: &str, last_message: &str) -> Result<()> {
+    pub async fn act(&self, action: &Action, thread_id: &str, last_message: &str) -> Result<()> {
         let thread = format!("threads/{}", id(thread_id)?);
         let labels = |add: &[&str], remove: &[&str]| json!({"addLabelIds": add, "removeLabelIds": remove});
         match action {
+            Action::Label { add, remove } => {
+                self.post(format!("{thread}/modify"), json!({"addLabelIds": add, "removeLabelIds": remove})).await
+            }
             Action::Archive => self.post(format!("{thread}/modify"), labels(&[], &["INBOX"])).await,
             Action::MoveToInbox => self.post(format!("{thread}/modify"), labels(&["INBOX"], &["SPAM"])).await,
             Action::MarkRead => self.post(format!("{thread}/modify"), labels(&[], &["UNREAD"])).await,
@@ -377,21 +419,55 @@ mod tests {
         let c = client().await;
         let t = c.list(View::Inbox, "is:unread", None).await.unwrap().threads.remove(0);
         let before = c.unread_count().await.unwrap();
-        c.act(Action::MarkRead, &t.id, &t.last_message_id).await.unwrap();
+        c.act(&Action::MarkRead, &t.id, &t.last_message_id).await.unwrap();
         assert_eq!(c.unread_count().await.unwrap(), before - 1);
-        c.act(Action::Star, &t.id, &t.last_message_id).await.unwrap();
+        c.act(&Action::Star, &t.id, &t.last_message_id).await.unwrap();
         let listed = |v: View| { let (c, id) = (&c, t.id.clone()); async move {
             c.list(v, "", None).await.unwrap().threads.into_iter().find(|x| x.id == id)
         }};
         let now = listed(View::Inbox).await.unwrap();
         assert!(now.starred && !now.unread, "the kept summary is replaced when the thread changes");
-        c.act(Action::Archive, &t.id, &t.last_message_id).await.unwrap();
+        c.act(&Action::Archive, &t.id, &t.last_message_id).await.unwrap();
         assert!(listed(View::Inbox).await.is_none() && listed(View::Starred).await.is_some());
-        c.act(Action::Trash, &t.id, &t.last_message_id).await.unwrap();
+        c.act(&Action::Trash, &t.id, &t.last_message_id).await.unwrap();
         assert!(listed(View::Starred).await.is_none() && listed(View::Trash).await.is_some());
-        c.act(Action::Untrash, &t.id, &t.last_message_id).await.unwrap();
-        c.act(Action::MoveToInbox, &t.id, &t.last_message_id).await.unwrap();
+        c.act(&Action::Untrash, &t.id, &t.last_message_id).await.unwrap();
+        c.act(&Action::MoveToInbox, &t.id, &t.last_message_id).await.unwrap();
         assert!(listed(View::Inbox).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn labels_are_listed_put_on_and_taken_off() {
+        let c = client().await;
+        let labels = c.labels().await.unwrap();
+        assert!(labels.iter().all(|l| l.id != "INBOX"), "only the user's own");
+        let by_name = |name: &str| labels.iter().find(|l| l.name == name).unwrap().id.clone();
+        let (travel, repairs) = (by_name("Travel"), by_name("Home/Repairs"));
+
+        let t = find(&c, "from:priya").await;
+        assert!(t.labels.contains(&travel) && !t.labels.contains(&repairs));
+        let change = Action::Label { add: vec![repairs.clone()], remove: vec![travel.clone()] };
+        c.act(&change, &t.id, &t.last_message_id).await.unwrap();
+
+        let now = find(&c, "from:priya").await;
+        assert!(now.labels.contains(&repairs) && !now.labels.contains(&travel));
+        assert!(now.in_inbox && now.unread == t.unread, "nothing else changes");
+        let shows = |label: String| { let (c, id) = (&c, t.id.clone()); async move {
+            c.list(View::Label(label), "", None).await.unwrap().threads.iter().any(|x| x.id == id)
+        }};
+        assert!(shows(repairs).await && !shows(travel).await);
+
+        let wrong = Action::Label { add: vec!["Label_gone".into()], remove: vec![] };
+        assert!(c.act(&wrong, &t.id, &t.last_message_id).await.is_err());
+    }
+
+    #[test]
+    fn reads_views_and_actions_as_the_interface_sends_them() {
+        let view: View = serde_json::from_value(json!({"label": "Label_1"})).unwrap();
+        assert_eq!(view, View::Label("Label_1".into()));
+        assert_eq!(serde_json::from_value::<View>(json!("inbox")).unwrap(), View::Inbox);
+        let action: Action = serde_json::from_value(json!({"label": {"add": ["a"], "remove": []}})).unwrap();
+        assert_eq!(action, Action::Label { add: vec!["a".into()], remove: vec![] });
     }
 
     #[tokio::test]
@@ -438,7 +514,7 @@ mod tests {
         let c = client().await;
         for bad in ["", "../profile", "a/b", "a?b", "a b"] {
             assert!(c.thread(bad, false).await.is_err());
-            assert!(c.act(Action::Trash, bad, "x").await.is_err());
+            assert!(c.act(&Action::Trash, bad, "x").await.is_err());
         }
     }
 

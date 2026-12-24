@@ -5,7 +5,7 @@ use crate::{keychain, IMAGE_BASE};
 use futures::stream::{self, StreamExt};
 use mailcore::address::Address;
 use mailcore::auth::{self, ClientConfig, SignIn};
-use mailcore::client::{Action, Client, Page, View};
+use mailcore::client::{Action, Client, Label, Page, View};
 use mailcore::compose::{Draft, File, Mode, Template, MAX_ATTACHMENTS};
 use mailcore::message::Thread;
 use mailcore::mock::MockTransport;
@@ -167,6 +167,11 @@ pub async fn list(app: Shared<'_>, view: View, search: String, page: Option<Stri
 }
 
 #[tauri::command]
+pub async fn labels(app: Shared<'_>) -> Result<Vec<Label>> {
+    check(&app, app.client()?.labels().await)
+}
+
+#[tauri::command]
 pub async fn unread_count(app: Shared<'_>) -> Result<u64> {
     check(&app, app.client()?.unread_count().await)
 }
@@ -222,9 +227,9 @@ pub async fn act(app: Shared<'_>, action: Action, targets: Vec<Target>) -> Resul
     let calls: Vec<_> = targets
         .into_iter()
         .map(|t| {
-            let client = client.clone();
+            let (client, action) = (client.clone(), action.clone());
             async move {
-                let result = client.act(action, &t.id, &t.last_message_id).await;
+                let result = client.act(&action, &t.id, &t.last_message_id).await;
                 (t.id, result)
             }
         })

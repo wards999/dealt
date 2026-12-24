@@ -96,6 +96,8 @@ pub struct ThreadSummary {
     pub unread: bool,
     pub starred: bool,
     pub in_inbox: bool,
+    /// IDs of every label on any of the messages.
+    pub labels: Vec<String>,
     /// The message a star or "mark unread" applies to.
     pub last_message_id: String,
 }
@@ -380,6 +382,9 @@ pub fn parse_summary(v: &Value, in_trash: bool) -> Option<ThreadSummary> {
             }),
         }
     }
+    let mut all_labels: Vec<String> = messages.iter().flat_map(|m| labels(m)).collect();
+    all_labels.sort();
+    all_labels.dedup();
     Some(ThreadSummary {
         id: text_of(v, "id").into(),
         subject: unstructured(header(&first["payload"], "Subject").unwrap_or("")),
@@ -394,6 +399,7 @@ pub fn parse_summary(v: &Value, in_trash: bool) -> Option<ThreadSummary> {
         unread: has("UNREAD"),
         starred: has("STARRED"),
         in_inbox: has("INBOX"),
+        labels: all_labels,
         last_message_id: text_of(last, "id").into(),
     })
 }

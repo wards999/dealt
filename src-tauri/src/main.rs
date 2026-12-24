@@ -33,6 +33,7 @@ fn main() {
             commands::cancel_sign_in,
             commands::sign_out,
             commands::list,
+            commands::labels,
             commands::unread_count,
             commands::open_thread,
             commands::message_body,

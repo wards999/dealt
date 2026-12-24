@@ -5,7 +5,7 @@ A personal Gmail desktop app for Windows and macOS, written in Rust with
 kept in memory only. Your sign-in is stored in Windows Credential Manager or the
 macOS Keychain.
 
-It can read, search, send, reply, forward, archive, trash, star and mark mail as
+It can read, search, send, reply, forward, archive, trash, star, label and mark mail as
 read or unread. Press `?` in the app for the keyboard shortcuts.
 
 ## 1. Set up Google (once, about ten minutes)
@@ -121,5 +121,7 @@ not retry by itself, since that could send twice.
 - Saving drafts to Gmail. A message you are writing is lost if the app is
   force-closed (closing it normally asks first). Drafts made elsewhere can be
   read in their conversation but not edited.
-- Labels, filters, settings, snooze, scheduled send, several accounts.
+- Creating, renaming, colouring or deleting labels (do that in Gmail; the app
+  picks it up at the next refresh), and unread counts per label.
+- Filters, settings, snooze, scheduled send, several accounts.
 - On macOS, saved attachments are not marked as downloaded from the internet.

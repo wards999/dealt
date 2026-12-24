@@ -15,6 +15,17 @@ use std::sync::Mutex;
 
 pub const EMAIL: &str = "sam.reed@example.com";
 
+/// Text and background.
+type Colors = (&'static str, &'static str);
+
+/// ID, name and colours.
+const LABELS: [(&str, &str, Option<Colors>); 4] = [
+    ("Label_1", "Travel", Some(("#ffffff", "#0b804b"))),
+    ("Label_2", "Receipts", Some(("#ffffff", "#8e63ce"))),
+    ("Label_3", "Home", None),
+    ("Label_4", "Home/Repairs", Some(("#594c05", "#fbe983"))),
+];
+
 /// A raw message in the shape of Gmail's `payload` field.
 pub fn payload_from_raw(raw: &[u8]) -> Value {
     MessageParser::new()
@@ -94,6 +105,13 @@ fn has_label(m: &Value, label: &str) -> bool {
     m["labelIds"].as_array().is_some_and(|l| l.iter().any(|x| x == label))
 }
 
+fn names_unknown_label(body: &Value) -> bool {
+    ["addLabelIds", "removeLabelIds"]
+        .iter()
+        .flat_map(|k| body[k].as_array().into_iter().flatten().filter_map(Value::as_str))
+        .any(|l| l.starts_with("Label_") && !LABELS.iter().any(|(id, ..)| *id == l))
+}
+
 impl State {
     fn next(&mut self) -> u64 {
         self.counter += 1;
@@ -153,6 +171,17 @@ impl State {
                 {"sendAsEmail": EMAIL, "displayName": "Sam Reed", "isPrimary": true, "isDefault": true},
                 {"sendAsEmail": "sam@reedworks.example", "displayName": "Sam at Reedworks", "verificationStatus": "accepted"},
             ]})),
+            (Payload::Get, ["labels"]) => {
+                let own = LABELS.iter().map(|(id, name, color)| {
+                    let mut l = json!({"id": id, "name": name, "type": "user"});
+                    if let Some((text, background)) = color {
+                        l["color"] = json!({"textColor": text, "backgroundColor": background});
+                    }
+                    l
+                });
+                let system = ["INBOX", "UNREAD"].map(|id| json!({"id": id, "name": id, "type": "system"}));
+                Ok(json!({"labels": system.into_iter().chain(own).collect::<Vec<_>>()}))
+            }
             (Payload::Get, ["labels", label]) => {
                 let unread = self
                     .threads
@@ -180,6 +209,7 @@ impl State {
                 .cloned()
                 .ok_or_else(missing),
             (Payload::Get, ["messages", _, "attachments", id]) => self.files.get(*id).cloned().ok_or_else(missing),
+            (Payload::Post(body), _) if names_unknown_label(body) => Err(Error::Api("Invalid label".into())),
             (Payload::Post(body), [kind, id, verb]) => self.change(kind, id, verb, body).ok_or_else(missing),
             (Payload::Send { metadata, raw }, ["messages", "send"]) => {
                 let thread = metadata["threadId"].as_str().map(String::from);
@@ -288,6 +318,10 @@ fn matches_query(m: &Value, query: &str) -> bool {
             ("is", "unread") => has_label(m, "UNREAD"),
             ("is", "read") => !has_label(m, "UNREAD"),
             ("is", "starred") => has_label(m, "STARRED"),
+            // Gmail writes a label's spaces and slashes as hyphens here.
+            ("label", v) => LABELS
+                .iter()
+                .any(|(id, name, _)| name.to_lowercase().replace([' ', '/'], "-") == v.replace([' ', '/'], "-") && has_label(m, id)),
             ("in", "anywhere") => true,
             ("in", label) => has_label(m, &label.to_uppercase()),
             _ => {
@@ -346,7 +380,7 @@ impl MockTransport {
             from: "Priya Shah <priya@example.com>", to: "Sam Reed <sam.reed@example.com>, Leo Marsh <leo@example.com>",
             subject: "Lake weekend: who is driving?", id: "trip-1@example.com", parent: None,
             rest: html("<p>Hi both,</p><p>The cabin is booked from <b>Friday at 16:00</b>. Can one of you drive?</p><p>Map: <a href=\"https://example.com/map?a=1&b=2\">example.com/map</a></p><p>Questions? <a href=\"mailto:priya@example.com?subject=Lake%20questions&amp;body=Hi%0AThere\">Write to me</a></p><p>Priya</p>"),
-        }, &["INBOX"], 300, None);
+        }, &["INBOX", "Label_1"], 300, None);
         add(Mail {
             from: "Leo Marsh <leo@example.com>", to: "Priya Shah <priya@example.com>, Sam Reed <sam.reed@example.com>",
             subject: "Re: Lake weekend: who is driving?", id: "trip-2@example.com", parent: Some("trip-1@example.com"),
@@ -362,7 +396,7 @@ impl MockTransport {
             from: "Northwind Billing <billing@northwind.example>", to: me, subject: "Your invoice for December", id: "inv-1@northwind.example", parent: None,
             rest: format!("Content-Type: multipart/mixed; boundary=mix\n\n--mix\nContent-Type: multipart/related; boundary=rel\n\n--rel\nContent-Type: text/html; charset=utf-8\n\n<table width=\"100%\" bgcolor=\"#f2f6fa\" cellpadding=\"16\"><tr><td><img src=\"cid:logo@northwind\" width=\"48\" alt=\"Northwind\"><h2 style=\"color:#1f4e79\">Invoice 2041</h2><p>Amount due: <b>84.00</b> by 5 January.</p></td></tr></table>\n--rel\nContent-Type: image/png\nContent-ID: <logo@northwind>\nContent-Disposition: inline\nContent-Transfer-Encoding: base64\n\n{logo}\n--rel--\n--mix\nContent-Type: application/pdf; name=\"invoice-2041.pdf\"\nContent-Disposition: attachment; filename=\"invoice-2041.pdf\"\nContent-Transfer-Encoding: base64\n\n{}\n--mix--\n",
                 STANDARD.encode("%PDF-1.4\n% sample file, not a real invoice\n")),
-        }, &["INBOX", "UNREAD", "STARRED"], 55, None);
+        }, &["INBOX", "UNREAD", "STARRED", "Label_2"], 55, None);
 
         add(Mail {
             from: "Trail & Tent <news@trailtent.example>", to: me, subject: "=?utf-8?q?Winter_sale_=E2=9D=84_up_to_40=25_off?=", id: "news-1@trailtent.example", parent: None,
@@ -404,7 +438,7 @@ impl MockTransport {
             add(Mail {
                 from: people[i as usize % people.len()], to: me, subject: &format!("{topic} ({})", 64 - i), id: &format!("bulk-{i}@example.com"), parent: None,
                 rest: html(&format!("<p>Hello Sam,</p><p>This is sample message {} about “{topic}”. It is here so that paging has something to page through.</p>", 64 - i)),
-            }, if i % 9 == 0 { &["INBOX", "UNREAD"] } else { &["INBOX"] }, 60 * (36 + i * 11), None);
+            }, if i % 9 == 0 { &["INBOX", "UNREAD"] } else if i % 6 == 5 { &["INBOX", "Label_4"] } else { &["INBOX"] }, 60 * (36 + i * 11), None);
         }
         MockTransport { state: Mutex::new(s) }
     }
