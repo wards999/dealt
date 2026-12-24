@@ -103,6 +103,53 @@ pub struct ThreadSummary {
     pub labels: Vec<String>,
     /// The message a star or "mark unread" applies to.
     pub last_message_id: String,
+    #[serde(skip)]
+    pub origin: Origin,
+}
+
+/// What `triage` needs to know about where a conversation stands.
+#[derive(Debug, Clone, Default)]
+pub struct Origin {
+    /// The user wrote the newest message.
+    pub mine: bool,
+    /// To and Cc of the newest message.
+    pub to: Vec<Address>,
+    pub cc: Vec<Address>,
+    /// The user wrote at least one of the messages.
+    pub took_part: bool,
+    /// The rest is about the newest message by someone else.
+    pub from: Option<Address>,
+    pub labels: Vec<String>,
+    /// Sent to a mailing list or newsletter.
+    pub list: bool,
+    /// Says itself that no person wrote it.
+    pub automatic: bool,
+}
+
+/// The headers [`parse_summary`] reads.
+pub const SUMMARY_HEADERS: [&str; 8] =
+    ["From", "To", "Cc", "Subject", "List-Unsubscribe", "List-Id", "Precedence", "Auto-Submitted"];
+
+fn origin(sent: &[&&Value]) -> Origin {
+    let Some(last) = sent.last() else { return Origin::default() };
+    let mine = |m: &Value| labels(m).iter().any(|l| l == "SENT");
+    let mut o = Origin {
+        mine: mine(last),
+        to: addresses(&last["payload"], "To"),
+        cc: addresses(&last["payload"], "Cc"),
+        took_part: sent.iter().any(|m| mine(m)),
+        ..Origin::default()
+    };
+    if let Some(m) = sent.iter().rev().find(|m| !mine(m)) {
+        let get = |name: &str| header(&m["payload"], name).map(|v| v.trim().to_ascii_lowercase());
+        o.from = addresses(&m["payload"], "From").into_iter().next();
+        o.labels = labels(m);
+        o.list = get("List-Unsubscribe").is_some()
+            || get("List-Id").is_some()
+            || get("Precedence").is_some_and(|p| p == "bulk" || p == "list");
+        o.automatic = get("Auto-Submitted").is_some_and(|a| a != "no");
+    }
+    o
 }
 
 fn text_of<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -406,6 +453,7 @@ pub fn parse_summary(v: &Value, in_trash: bool) -> Option<ThreadSummary> {
         in_inbox: has("INBOX"),
         labels: all_labels,
         last_message_id: text_of(last, "id").into(),
+        origin: origin(&sent),
     })
 }
 

@@ -1,13 +1,15 @@
-import { $, h, invoke, toast, errorText, shortDate, fullDate, fileSize, mailFrame, icon } from "./util.js";
-import { compose, editDraft, flushDrafts, setUpCompose, setComposeAccount } from "./compose.js";
+import { $, h, invoke, toast, errorText, shortDate, fullDate, fileSize, mailFrame, icon, avatar } from "./util.js";
+import { compose, editDraft, flushDrafts, leaveDock, setUpCompose, setComposeAccount } from "./compose.js";
 import { viewPhotos } from "./viewer.js";
+import { drawHome, PLACES, unfold } from "./home.js";
 import { setUpLayout } from "./layout.js";
 
-const VIEWS = { inbox: "Inbox", starred: "Starred", sent: "Sent", drafts: "Drafts", all: "All mail", spam: "Spam", trash: "Trash" };
+const VIEWS = { home: "Home", inbox: "Inbox", starred: "Starred", sent: "Sent", drafts: "Drafts", all: "All mail", spam: "Spam", trash: "Trash" };
 const REFRESH_SECONDS = 60;
 
 let account = null;
-let view = "inbox"; // or "label:<ID>"
+let view = "home"; // or "label:<ID>"
+let homeMore = false;
 let labels = null; // null until Gmail has answered
 let labelRun = 0;
 let search = "";
@@ -31,6 +33,7 @@ function showWelcome(status, error, ended = false) {
   checked.clear();
   $("label-menu").close();
   $("color-menu").close();
+  $("sort-menu").close();
   setComposeAccount(null);
   document.title = "Gmail App";
   $("app").hidden = true;
@@ -55,7 +58,7 @@ function showMailbox(a) {
   $("sign-out").textContent = a.sample ? "Leave sample" : "Sign out";
   closeThread();
   labels = null;
-  go("inbox");
+  go("home");
   loadLabels();
 }
 
@@ -88,7 +91,14 @@ const labelId = () => view.startsWith("label:") ? view.slice(6) : null;
 const labelOf = (id) => labels?.find((l) => l.id === id);
 const viewName = () => VIEWS[view] ?? labelOf(labelId())?.name ?? "Label";
 /** The current view as the core knows it. */
-const listView = () => labelId() ? { label: labelId() } : view;
+const listView = () => labelId() ? { label: labelId() } : view === "home" ? "inbox" : view;
+const atHome = () => view === "home" && !search;
+
+async function fetchPage(page = null) {
+  if (!atHome()) return invoke("list", { view: listView(), search, page });
+  const home = await invoke("home");
+  return { threads: home.threads, next: null, more: home.more };
+}
 
 /** Orders labels by name, parents first, and works out how to show nesting. */
 function arrange(list) {
@@ -243,11 +253,16 @@ function who(t) {
   return names.join(", ") + (t.message_count > 1 ? ` (${t.message_count})` : "");
 }
 
-function drawRow(t, i) {
-  const classes = ["row", t.unread && "unread", open?.thread.id === t.id && "open", i === cursor && "cursor"].filter(Boolean).join(" ");
+const marks = (t) => [open?.thread.id === t.id && "open", threads[cursor]?.id === t.id && "cursor", checked.has(t.id) && "checked"].filter(Boolean);
+
+const quickActions = (t) => h("span", { class: "quick" }, ...actionsFor([t]).map((a) =>
+  h("button", { type: "button", title: a.name, "aria-label": a.name, onclick: (e) => { e.stopPropagation(); a.run([t.id]); } }, icon(a.icon))));
+
+function drawRow(t) {
+  const classes = ["row", t.unread && "unread", ...marks(t)].filter(Boolean).join(" ");
   const box = h("input", { type: "checkbox", "aria-label": `Select ${t.subject}`, onclick: (e) => { e.stopPropagation(); toggle(t.id); } });
   box.checked = checked.has(t.id);
-  return h("li", { class: classes, onclick: () => openThread(t) },
+  return h("li", { class: classes, "data-id": t.id, onclick: () => openThread(t) },
     box,
     h("button", { type: "button", class: t.starred ? "star on" : "star", "aria-label": t.starred ? "Remove star" : "Star",
       onclick: (e) => { e.stopPropagation(); act(t.starred ? "unstar" : "star", [t.id]); } }, t.starred ? "★" : "☆"),
@@ -256,14 +271,18 @@ function drawRow(t, i) {
     h("span", { class: "subject" }, t.subject || "(no subject)"),
     h("span", { class: "snippet" }, t.snippet),
     rowTags(t),
-    h("span", { class: "quick" }, ...actionsFor([t]).map((a) =>
-      h("button", { type: "button", title: a.name, "aria-label": a.name, onclick: (e) => { e.stopPropagation(); a.run([t.id]); } }, icon(a.icon)))));
+    quickActions(t));
 }
 
 function drawList(note) {
-  $("threads").replaceChildren(...threads.map(drawRow));
+  // Until the first answer there is nothing to say about home.
+  $("threads").classList.toggle("home", atHome());
+  $("threads").replaceChildren(...(!atHome() ? threads.map(drawRow) : note && !threads.length ? [] : drawHome(threads, homeMore, {
+    marks, open: openThread, tags: rowTags, quick: quickActions, row: drawRow, redraw: () => drawList(),
+    reply: answer, archive: (ids) => act("archive", ids), inbox: () => go("inbox"),
+  })));
   $("more").hidden = !next;
-  $("list-note").textContent = note ?? (threads.length || next ? "" : search ? "Nothing found" : "Nothing here");
+  $("list-note").textContent = note ?? (threads.length || next || atHome() ? "" : search ? "Nothing found" : "Nothing here");
   const n = checked.size;
   $("bulk").hidden = !n;
   if (n) $("bulk").replaceChildren(h("span", {}, `${n} selected`), ...actionButtons(), button("Clear", () => { checked.clear(); drawList(); }));
@@ -276,15 +295,20 @@ function actionsFor(chosen) {
   const place = search ? "" : view;
   const make = (name, icon, action, key) => ({ name, icon, key, run: (ids) => act(action, ids) });
   const label = { name: "Label…", icon: "label", key: "l", run: chooseLabels };
+  const home = place === "home" && chosen.length > 0;
+  const open = home && chosen.every((t) => t.place === "reply" || t.place === "waiting");
   if (chosen.length && chosen.every((t) => t.only_draft) && place !== "trash") return [make("Trash", "trash", "trash", "#"), label];
   return [
-    place === "trash" ? make("Move to inbox", "inbox", "untrash")
+    open && { name: chosen.every((t) => t.place === "waiting") ? "Stop waiting" : "No reply needed", icon: "check", key: "d", run: settle },
+    home && chosen.some((t) => !t.in_inbox) ? null
+    : place === "trash" ? make("Move to inbox", "inbox", "untrash")
     : place === "spam" ? make("Not spam", "inbox", "move_to_inbox")
     : chosen.some((t) => t.in_inbox) ? make("Archive", "archive", "archive", "e")
     : make("Move to inbox", "inbox", "move_to_inbox"),
     place !== "trash" && make("Trash", "trash", "trash", "#"),
     chosen.some((t) => t.unread) ? make("Mark read", "read", "mark_read", "Shift+I") : make("Mark unread", "unread", "mark_unread", "Shift+U"),
     label,
+    home && chosen.length === 1 && { name: "Sort…", icon: "move", run: ([id]) => chooseSorting(row(id)) },
   ].filter(Boolean);
 }
 
@@ -315,11 +339,12 @@ async function load(more = false) {
   const run = ++listRun;
   $("more").disabled = true;
   try {
-    const page = await invoke("list", { view: listView(), search, page: more ? next : null });
+    const page = await fetchPage(more ? next : null);
     if (run !== listRun) return;
     const known = new Set(threads.map((t) => t.id));
     threads = more ? [...threads, ...page.threads.filter((t) => !known.has(t.id))] : page.threads;
     pages = more ? pages + 1 : 1;
+    homeMore = page.more;
     next = page.next;
     drawList();
     countUnread();
@@ -335,13 +360,14 @@ async function load(more = false) {
 const countUnread = () => invoke("unread_count").then(drawViews).catch(() => {});
 
 /** Brings in new mail without losing the place, the selection or loaded pages. */
-async function refresh(quiet) {
+async function refresh(quiet, sent = false) {
   if (!account) return;
   loadLabels();
   const run = ++listRun;
   try {
-    const page = await invoke("list", { view: listView(), search, page: null });
+    const page = await fetchPage();
     if (run !== listRun) return;
+    homeMore = page.more;
     const at = threads[cursor]?.id;
     const fresh = new Set(page.threads.map((t) => t.id));
     const oldest = page.threads.at(-1)?.date_ms ?? 0;
@@ -355,7 +381,10 @@ async function refresh(quiet) {
     drawThreadLabels();
     countUnread();
     const now = open && row(open.thread.id);
-    if (now && now.message_count > open.thread.messages.filter((m) => !m.labels.includes("DRAFT")).length) showNewMessageNotice(now);
+    if (now && now.message_count > open.thread.messages.filter((m) => !m.labels.includes("DRAFT")).length) {
+      if (sent && $("compose").hidden) openThread(now);
+      else showNewMessageNotice(now);
+    }
   } catch (e) {
     if (run === listRun && (!quiet || e.kind === "signed_out")) failed(e);
   }
@@ -389,7 +418,7 @@ async function act(action, ids = targets()) {
     if (action === "archive" || action === "trash") t.in_inbox = false;
     if (action === "move_to_inbox" || action === "untrash") t.in_inbox = true;
   }
-  const leaves = action === "trash" || (action === "archive" && place === "inbox") || (DONE[action] && (place === "trash" || place === "spam"));
+  const leaves = action === "trash" || (action === "archive" && (place === "inbox" || place === "home")) || (DONE[action] && (place === "trash" || place === "spam"));
   const gone = new Set(list.map((t) => t.id));
   if (leaves) dropRows(gone);
   if (DONE[action]) for (const id of gone) checked.delete(id);
@@ -427,6 +456,55 @@ async function act(action, ids = targets()) {
   const close = toast(before.length > 1 ? `${DONE[action]}: ${before.length} conversations` : DONE[action],
     { seconds: 8, actions: canUndo ? { Undo: undo } : {} });
   lastUndo = canUndo ? { close, run: undo } : null;
+}
+
+// ---------- Sorting by hand ----------
+
+/** Takes conversations off the reply and waiting lists until something new arrives. */
+async function settle(ids = targets()) {
+  const list = ids.map(row).filter((t) => t?.place === "reply" || t?.place === "waiting");
+  if (!list.length) return;
+  const set = (value) => Promise.all(list.map((t) => invoke("sort_thread", { id: t.id, last: t.last_message_id, needsReply: value })));
+  await sortWith(() => set(false), () => set(null), list[0].place === "waiting" ? "No longer waiting" : "No reply needed");
+}
+
+async function sortWith(change, back, text) {
+  try { await change(); } catch (e) { return failed(e); }
+  checked.clear();
+  await refresh(true);
+  if (open) drawThreadBar();
+  const undo = async () => {
+    lastUndo = null;
+    try { await back(); } catch (e) { return failed(e); }
+    refresh(true);
+  };
+  lastUndo?.close();
+  lastUndo = { close: toast(text, { seconds: 8, actions: { Undo: undo } }), run: undo };
+}
+
+function chooseSorting(t) {
+  if (!t) return;
+  const menu = $("sort-menu");
+  const pick = (name, run, on) => h("button", { type: "button", "aria-pressed": on === undefined ? null : String(on), onclick: () => { menu.close(); run(); } }, name);
+  const { sender } = t;
+  const always = (place) => {
+    let before = null;
+    return sortWith(async () => {
+      before = await invoke("sort_sender", { email: sender.email, place });
+      if (place) unfold(place);
+    }, () => invoke("sort_sender", { email: sender.email, place: before }),
+    place ? `Mail from ${sender.name} now goes under “${PLACES[place][0]}”` : `Mail from ${sender.name} is sorted automatically`);
+  };
+  const needs = () => sortWith(() => invoke("sort_thread", { id: t.id, last: t.last_message_id, needsReply: true }),
+    () => invoke("sort_thread", { id: t.id, last: t.last_message_id, needsReply: null }), "Moved to “Reply”");
+  menu.replaceChildren(h("h2", { id: "sort-title" }, "Where does this belong?"),
+    h("p", { class: "quiet" }, "This conversation, until a new message arrives:"),
+    h("div", { class: "choices" }, t.place === "reply" || t.place === "waiting"
+      ? pick(t.place === "waiting" ? "Stop waiting" : "No reply needed", () => settle([t.id])) : t.in_inbox && sender ? pick("Needs my reply", needs) : null),
+    ...(sender ? [h("p", { class: "quiet" }, `Always put mail from ${sender.name} under:`),
+      h("div", { class: "choices" }, ...Object.entries(PLACES).map(([p, [name]]) => pick(name, () => always(p), t.place === p)), pick("Decide automatically", () => always(null)))] : []),
+    h("footer", {}, button("Cancel", () => menu.close())));
+  menu.showModal();
 }
 
 /** Opens the label list for the conversations an action would apply to. */
@@ -513,10 +591,49 @@ function toggle(id) {
 // ---------- Reading ----------
 
 function closeThread() {
+  leaveDock();
   open = null;
+  drawDock();
   threadRun++;
   $("app").classList.remove("reading");
   $("thread").replaceChildren(h("div", { class: "empty" }, "Choose a conversation to read it"));
+}
+
+/** The newest message that is not a draft: what a reply answers. */
+const newest = () => open?.thread.messages.findLast((m) => !m.labels.includes("DRAFT"));
+const isMe = (a) => account.send_as.some((s) => s.email.toLowerCase() === a.email.toLowerCase());
+
+/** Everyone a reply to all would reach. */
+function audience(m) {
+  const all = isMe(m.from ?? { email: "" }) ? [...m.to, ...m.cc] : [...(m.reply_to.length ? m.reply_to : [m.from]), ...m.to, ...m.cc];
+  const seen = new Set();
+  return all.filter((a) => a && !isMe(a) && !seen.has(a.email.toLowerCase()) && seen.add(a.email.toLowerCase()));
+}
+
+function reply() {
+  const m = newest();
+  if (m) return compose(audience(m).length > 1 ? "reply_all" : "reply", m);
+}
+
+/** Opens a conversation, ready to write. */
+async function answer(t) {
+  await openThread(t);
+  if (open?.thread.id === t.id) await reply();
+}
+
+/** The line under a conversation that starts a reply. */
+function drawDock() {
+  const m = newest();
+  $("dock").hidden = !m;
+  $("dock-bar").hidden = !$("compose").hidden && $("compose").classList.contains("docked");
+  if (!m) return;
+  const people = audience(m);
+  // Shops and machines keep their whole name.
+  const names = people.map((a) => people.length > 1 ? (a.name ?? a.email).split(/[\s@]/)[0] : a.name ?? a.email);
+  const shown = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} others`] : names.length ? names : ["yourself"];
+  $("dock-bar").replaceChildren(
+    h("button", { type: "button", class: "write", onclick: reply }, `Write to ${new Intl.ListFormat("en", { type: "conjunction" }).format(shown)}`),
+    ...(people.length > 1 ? [button("Reply", () => compose("reply", m), "r")] : []), button("Forward", () => compose("forward", m), "f"));
 }
 
 async function openThread(summary) {
@@ -526,8 +643,10 @@ async function openThread(summary) {
     return editDraft(summary.last_message_id);
   }
   const run = ++threadRun;
+  if (open?.thread.id !== summary.id) leaveDock();
   // Until the new one is here, actions must not reach the previous one.
   open = null;
+  drawDock();
   const at = threads.findIndex((t) => t.id === summary.id);
   if (at !== -1) cursor = at;
   drawList();
@@ -543,6 +662,7 @@ async function openThread(summary) {
   }
   if (run !== threadRun) return;
   open = { thread, summary };
+  drawDock();
   drawThread();
   if (summary.unread) act("mark_read", [summary.id]);
   else drawList();
@@ -550,7 +670,8 @@ async function openThread(summary) {
 
 function drawThreadBar() {
   const bar = $("thread").querySelector(".bar");
-  bar?.replaceChildren(button("Back", () => { closeThread(); drawList(); }, "u"), ...(checked.size ? [] : actionButtons()));
+  bar?.replaceChildren(button("Back", () => { closeThread(); drawList(); }, "u"), ...(checked.size ? [] : actionsFor(targets().map(row).filter(Boolean)).map((a) =>
+    h("button", { type: "button", class: "tool", title: a.key ? `${a.name} (${a.key})` : a.name, onclick: () => a.run(targets()) }, icon(a.icon), h("span", { class: "sr" }, a.name)))));
 }
 
 function showNewMessageNotice(summary) {
@@ -563,27 +684,27 @@ function drawThread() {
   const { thread } = open;
   const last = thread.messages.findLastIndex((m) => !m.labels.includes("DRAFT"));
   const parts = thread.messages.map((m, i) =>
-    drawMessage(m, i === last || thread.messages.length === 1 || m.labels.includes("UNREAD") || m.labels.includes("DRAFT"), i === last));
+    drawMessage(m, i === last || thread.messages.length === 1 || m.labels.includes("UNREAD") || m.labels.includes("DRAFT")));
   $("thread").replaceChildren(h("div", { class: "bar" }), h("h2", {}, thread.subject || "(no subject)"),
     h("div", { class: "tags", id: "thread-labels" }), ...parts);
   drawThreadBar();
   drawThreadLabels();
-  const newest = parts[last];
-  if (last > 0) newest.scrollIntoView();
+  if (last > 0) parts[last].scrollIntoView();
   else $("thread").scrollTop = 0;
   $("thread").focus({ preventScroll: true });
 }
 
-function drawMessage(m, expanded, isLast) {
+function drawMessage(m, expanded) {
   const names = (list) => list.map((a) => a.name ? `${a.name} <${a.email}>` : a.email).join(", ");
   const detail = h("span", { class: "detail" });
   const content = h("div", { class: "content" });
-  const head = h("button", { type: "button", class: "head" },
+  const from = m.from ?? { name: null, email: "(unknown sender)" };
+  const head = h("button", { type: "button", class: "head" }, avatar(from.name ?? from.email, from.email),
     h("span", { class: "from" }, h("b", {}, m.from?.name ?? m.from?.email ?? "(unknown sender)"),
       m.from?.name ? h("span", { class: "address" }, ` ${m.from.email}`) : null,
       m.labels.includes("DRAFT") ? h("span", { class: "address" }, " · Draft") : null),
     h("time", {}, fullDate(m.date_ms)), detail);
-  const box = h("article", { class: "message" }, head, content);
+  const box = h("article", { class: isMe(from) ? "message mine" : "message" }, head, content);
 
   const set = (value) => {
     box.toggleAttribute("data-open", value);
@@ -599,10 +720,6 @@ function drawMessage(m, expanded, isLast) {
     const files = m.attachments.filter((a) => !a.inline);
     if (m.labels.includes("DRAFT")) content.append(h("div", { class: "reply-row" }, button("Continue writing", () => editDraft(m.id))));
     content.append(body, drawFiles(m, files));
-    if (isLast) {
-      content.append(h("div", { class: "reply-row" }, button("Reply", () => compose("reply", m), "r"),
-        button("Reply all", () => compose("reply_all", m), "a"), button("Forward", () => compose("forward", m), "f")));
-    }
     showBody(m, body, false);
   };
   head.addEventListener("click", () => set(content.hidden));
@@ -669,10 +786,21 @@ async function showBody(m, place, allowImages) {
   }
   const n = body.blocked_images;
   const mail = h("div", { class: "mail" });
-  mail.append(mailFrame(body.document, { onKey: keys, onReady: (doc, fit) => { foldQuote(doc, mail, fit); clickablePhotos(doc, m, body.photos); } }));
+  mail.append(mailFrame(body.document, { onKey: keys, onReady: (doc, fit) => { asPlain(doc, mail); foldQuote(doc, mail, fit); clickablePhotos(doc, m, body.photos); } }));
   place.replaceChildren(...(n ? [h("div", { class: "notice" },
     h("span", {}, n === 1 ? "1 remote image blocked. Showing it can tell the sender you opened this." : `${n} remote images blocked. Showing them can tell the sender you opened this.`),
     button("Show images", () => showBody(m, place, true)))] : []), mail);
+}
+
+/** Mail without a design of its own takes on the app's colors. */
+function asPlain(doc, mail) {
+  if (doc.body.querySelector("table, img, font, style, [bgcolor], [style*=color], [style*=background]")) return;
+  mail.classList.add("plain-mail");
+  const root = doc.documentElement;
+  root.style.colorScheme = "light dark";
+  root.style.background = "transparent";
+  root.style.color = "canvastext";
+  for (const a of doc.links) a.style.color = "linktext";
 }
 
 /** Hides the repeated earlier messages at the end of a reply. */
@@ -698,9 +826,9 @@ async function saveFile(m, a, from = {}) {
 
 // ---------- Keyboard ----------
 
-const HELP = [["j / k", "Next / previous"], ["o or Enter", "Open"], ["u or Esc", "Back to list"], ["x", "Select"],
+const HELP = [["j / k", "Next / previous"], ["o or Enter", "Open"], ["u or Esc", "Back to list"], ["x", "Select"], ["d", "No reply needed"],
   ["e", "Archive"], ["#", "Trash"], ["s", "Star"], ["l", "Label"], ["z", "Undo"], ["Shift+I / Shift+U", "Mark read / unread"], ["c", "Compose"],
-  ["r / a / f", "Reply / all / forward"], ["Ctrl+Enter", "Send"], ["/", "Search"], ["g then i, s, t, d, a", "Inbox, starred, sent, drafts, all"],
+  ["r / a / f", "Reply / all / forward"], ["Ctrl+Enter", "Send"], ["/", "Search"], ["g then h, i, s, t, d, a", "Home, inbox, starred, sent, drafts, all"],
   ["Ctrl+R", "Refresh"], ["?", "This list"]];
 
 function showHelp() {
@@ -711,10 +839,13 @@ function showHelp() {
 }
 
 function move(step) {
-  if (!threads.length) return;
-  cursor = Math.max(0, Math.min(threads.length - 1, cursor + step));
+  const rows = () => [...$("threads").querySelectorAll("[data-id]")]; // Not those in a closed group.
+  const ids = rows().map((r) => r.dataset.id);
+  if (!ids.length) return;
+  const at = Math.max(0, Math.min(ids.length - 1, ids.indexOf(threads[cursor]?.id) + step));
+  cursor = threads.findIndex((t) => t.id === ids[at]);
   drawList();
-  $("threads").children[cursor].scrollIntoView({ block: "nearest" });
+  rows()[at].scrollIntoView({ block: "nearest" });
   if ($("app").classList.contains("reading") && !threads[cursor].only_draft) openThread(threads[cursor]);
 }
 
@@ -735,10 +866,10 @@ function keys(e) {
   if (e.target.closest?.("#compose")) return;
   if (e.key === "Enter" && e.target.tagName === "BUTTON") return;
 
-  const last = open?.thread.messages.findLast((m) => !m.labels.includes("DRAFT"));
+  const last = newest();
   const reading = $("app").classList.contains("reading");
   const at = targets().map(row).filter(Boolean);
-  const jump = Date.now() - afterG < 1200 && { i: "inbox", s: "starred", t: "sent", d: "drafts", a: "all" }[e.key];
+  const jump = Date.now() - afterG < 1200 && { h: "home", i: "inbox", s: "starred", t: "sent", d: "drafts", a: "all" }[e.key];
   afterG = 0;
   const run = jump ? () => { closeThread(); go(jump); } : {
     j: () => move(1), k: () => move(-1), ArrowDown: !reading && (() => move(1)), ArrowUp: !reading && (() => move(-1)),
@@ -748,10 +879,10 @@ function keys(e) {
     x: () => threads[cursor] && toggle(threads[cursor].id),
     e: () => act("archive"), "#": () => view !== "trash" && act("trash"), Delete: () => view !== "trash" && act("trash"),
     s: () => act(at.every((t) => t.starred) ? "unstar" : "star"),
-    l: () => chooseLabels(),
+    l: () => chooseLabels(), d: atHome() && (() => settle()),
     I: () => act("mark_read"), U: () => act("mark_unread"),
     z: () => { if (lastUndo) { lastUndo.close(); lastUndo.run(); } },
-    c: () => compose(), r: last && (() => compose("reply", last)), a: last && (() => compose("reply_all", last)), f: last && (() => compose("forward", last)),
+    c: () => compose(), r: last ? () => compose("reply", last) : atHome() && threads[cursor] && (() => answer(threads[cursor])), a: last && (() => compose("reply_all", last)), f: last && (() => compose("forward", last)),
     "/": () => $("search").select(), g: () => { afterG = Date.now(); }, "?": showHelp,
   }[e.key];
   if (!run) return;
@@ -795,7 +926,12 @@ $("search").addEventListener("search", () => { if (!$("search").value && search)
 $("refresh").addEventListener("click", () => refresh());
 $("more").addEventListener("click", () => load(true));
 document.addEventListener("keydown", keys);
-setUpCompose({ afterSend: () => refresh(true), afterSave: () => { if (view === "drafts" && !search) refresh(true); } });
+setUpCompose({
+  // A reply is written under the conversation it belongs to, if that is open.
+  dock: (d) => d.mode !== "forward" && d.source_id && open?.thread.messages.some((m) => m.id === d.source_id) ? $("dock") : null,
+  changed: drawDock,
+  afterSend: () => refresh(true, true), afterSave: () => { if (view === "drafts" && !search) refresh(true); },
+});
 setUpLayout();
 setInterval(() => refresh(true), REFRESH_SECONDS * 1000);
 enter("start");

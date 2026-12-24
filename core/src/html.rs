@@ -163,6 +163,9 @@ pub fn render(
     Rendered { document, blocked_images }
 }
 
+/// What [`from_text`] starts with.
+pub const PLAIN_TEXT: &str = "<div style=\"white-space:pre-wrap\">";
+
 /// Plain text as HTML, with web addresses made clickable.
 pub fn from_text(text: &str) -> String {
     static FINDER: LazyLock<LinkFinder> = LazyLock::new(|| {
@@ -170,7 +173,7 @@ pub fn from_text(text: &str) -> String {
         f.kinds(&[LinkKind::Url]);
         f
     });
-    let mut out = String::from("<div style=\"white-space:pre-wrap\">");
+    let mut out = String::from(PLAIN_TEXT);
     for span in FINDER.spans(text) {
         let escaped = html_escape::encode_double_quoted_attribute(span.as_str());
         if span.kind().is_some() && is_external_link(span.as_str()) {

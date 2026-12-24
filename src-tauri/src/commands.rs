@@ -11,6 +11,7 @@ use mailcore::compose::{Draft, File, Mode, Stage, Template, MAX_ATTACHMENTS};
 use mailcore::message::Thread;
 use mailcore::mock::MockTransport;
 use mailcore::transport::{http_client, Endpoints, GmailTransport};
+use mailcore::triage::{Choices, Home, Place};
 use mailcore::{files, files::safe_name, html, Error, Result};
 use mailcore::html::ImageRef;
 use serde::{Deserialize, Serialize};
@@ -169,6 +170,53 @@ pub async fn sign_out(app: Shared<'_>) -> Result<Option<String>> {
 #[tauri::command]
 pub async fn list(app: Shared<'_>, view: View, search: String, page: Option<String>) -> Result<Page> {
     check(&app, app.client()?.list(view, &search, page).await)
+}
+
+/// Runs `work` on what the user sorted by hand, reading the file if needed.
+/// The sample mailbox starts afresh every time.
+fn with_choices<T>(app: &App, handle: &AppHandle, work: impl FnOnce(&mut Choices) -> Result<T>) -> Result<T> {
+    let file = config_file(handle, "sorting.json")?;
+    let mut choices = app.choices.lock().unwrap();
+    let choices = choices.get_or_insert_with(|| {
+        let text = if app.sample.load(Ordering::SeqCst) { String::new() } else { std::fs::read_to_string(&file).unwrap_or_default() };
+        serde_json::from_str(&text).unwrap_or_default()
+    });
+    work(choices)
+}
+
+fn change_choices<T>(app: &App, handle: &AppHandle, change: impl FnOnce(&mut Choices) -> T) -> Result<T> {
+    app.client()?;
+    with_choices(app, handle, |choices| {
+        let mut new = choices.clone();
+        let before = change(&mut new);
+        if !app.sample.load(Ordering::SeqCst) {
+            write_config(handle, "sorting.json", &new)?;
+        }
+        *choices = new;
+        Ok(before)
+    })
+}
+
+#[tauri::command]
+pub async fn home(app: Shared<'_>, handle: AppHandle) -> Result<Home> {
+    let client = app.client()?;
+    let choices = with_choices(&app, &handle, |c| Ok(c.clone()))?;
+    check(&app, client.home(&choices).await)
+}
+
+/// Says by hand whether a conversation needs a reply. Returns the earlier choice.
+#[tauri::command]
+pub async fn sort_thread(app: Shared<'_>, handle: AppHandle, id: String, last: String, needs_reply: Option<bool>) -> Result<Option<bool>> {
+    change_choices(&app, &handle, |c| c.set_thread(&id, &last, needs_reply))
+}
+
+/// Says by hand what kind of mail a sender sends. Returns the earlier choice.
+#[tauri::command]
+pub async fn sort_sender(app: Shared<'_>, handle: AppHandle, email: String, place: Option<Place>) -> Result<Option<Place>> {
+    if matches!(place, Some(Place::Reply | Place::Waiting)) {
+        return Err(Error::invalid("A sender cannot be put there"));
+    }
+    change_choices(&app, &handle, |c| c.set_sender(&email, place))
 }
 
 #[tauri::command]
@@ -545,7 +593,7 @@ pub async fn undo_send(app: Shared<'_>, id: u64) -> Result<bool> {
     Ok(app.outbox.undo(id))
 }
 
-/// Column widths, the only thing the app keeps in a file.
+/// Column widths.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Layout {
@@ -553,22 +601,26 @@ pub struct Layout {
     list: Option<u32>,
 }
 
-fn layout_file(handle: &AppHandle) -> Result<PathBuf> {
+fn config_file(handle: &AppHandle, name: &str) -> Result<PathBuf> {
     let folder = handle.path().app_config_dir().map_err(|e| Error::invalid(e.to_string()))?;
-    Ok(folder.join("layout.json"))
+    Ok(folder.join(name))
+}
+
+fn write_config(handle: &AppHandle, name: &str, value: &impl Serialize) -> Result<()> {
+    let file = config_file(handle, name)?;
+    let failed = |e: std::io::Error| Error::invalid(format!("Could not save {name}: {e}"));
+    std::fs::create_dir_all(file.parent().expect("the file is in a folder")).map_err(failed)?;
+    std::fs::write(file, serde_json::json!(value).to_string()).map_err(failed)
 }
 
 /// A missing or damaged file means the standard widths.
 #[tauri::command]
 pub async fn load_layout(handle: AppHandle) -> Result<Layout> {
-    let text = std::fs::read_to_string(layout_file(&handle)?).unwrap_or_default();
+    let text = std::fs::read_to_string(config_file(&handle, "layout.json")?).unwrap_or_default();
     Ok(serde_json::from_str(&text).unwrap_or_default())
 }
 
 #[tauri::command]
 pub async fn save_layout(handle: AppHandle, layout: Layout) -> Result<()> {
-    let file = layout_file(&handle)?;
-    let failed = |e: std::io::Error| Error::invalid(format!("Could not save the layout: {e}"));
-    std::fs::create_dir_all(file.parent().expect("the file is in a folder")).map_err(failed)?;
-    std::fs::write(file, serde_json::json!(layout).to_string()).map_err(failed)
+    write_config(&handle, "layout.json", &layout)
 }

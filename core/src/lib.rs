@@ -15,5 +15,6 @@ pub mod message;
 pub mod mock;
 pub mod outbox;
 pub mod transport;
+pub mod triage;
 
 pub use error::{Error, Result};

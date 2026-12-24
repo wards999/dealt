@@ -55,6 +55,11 @@ function quote() {
   changed();
 }
 
+export function showFormatting(on) {
+  $("format-bar").hidden = !on;
+  $("format").setAttribute("aria-pressed", String(on));
+}
+
 export function closePopover() {
   if (!popover) return false;
   popover.box.remove();
@@ -159,10 +164,7 @@ export function setUpEditor(given) {
     command("numbers", "Numbered list", "insertOrderedList"), command("bullets", "Bulleted list", "insertUnorderedList"),
     command("outdent", "Indent less", "outdent"), command("indent", "Indent more", "indent"), tool("quote", "Quote", quote),
     command("clear", "Remove formatting", "removeFormat"));
-  const format = tool("format", "Formatting", () => {
-    $("format-bar").hidden = !$("format-bar").hidden;
-    format.setAttribute("aria-pressed", String(!$("format-bar").hidden));
-  }, { "aria-pressed": "true" });
+  const format = tool("format", "Formatting", () => showFormatting($("format-bar").hidden), { id: "format", "aria-pressed": "true" });
   $("compose-tools").append(format, tool("attach", "Attach files", given.attach, { id: "attach" }), tool("photo", "Insert photos in the text", given.photo),
     tool("link", "Link", (e) => link(e.currentTarget)), tool("emoji", "Emoji", (e) => emoji(e.currentTarget)),
     tool("signature", "Insert signature", () => { restore(); document.execCommand("insertHTML", false, given.signature()); changed(); }, { id: "signature" }));

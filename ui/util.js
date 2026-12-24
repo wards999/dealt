@@ -23,6 +23,13 @@ const ICONS = {
   inbox: "M2 9l2-6h8l2 6v4H2zM2 9h3.5l1 2h3l1-2H14",
   read: "M2 6.5L8 2.5l6 4V13H2zM2 6.5l6 4 6-4",
   unread: "M2 3.5h12v9H2zM2 4l6 5 6-5",
+  person: "M8 8a2.8 2.8 0 1 0 0-5.6A2.8 2.8 0 0 0 8 8zM2.5 13.5c.6-2.5 2.8-3.7 5.5-3.7s4.9 1.2 5.5 3.7",
+  bill: "M3.5 2v12l1.5-1 1.5 1 1.5-1 1.5 1 1.5-1 1.5 1V2zM6 5.5h4M6 8.5h4",
+  news: "M2 3h9v10H3.5A1.5 1.5 0 0 1 2 11.5zM11 6h3v5.5a1.5 1.5 0 0 1-3 0M4.5 6h4M4.5 8.5h4",
+  bell: "M4 11V7a4 4 0 0 1 8 0v4l1 1H3zM6.5 14h3",
+  check: "M3 8.5l3.5 3.5L13 4.5",
+  move: "M2 5h9M8.5 2.5L11 5 8.5 7.5M14 11H5M7.5 8.5L5 11l2.5 2.5",
+  expand: "M9 2.5h4.5V7M13.5 2.5L8.5 7.5M7 13.5H2.5V9M2.5 13.5l5-5",
   bold: "M4.5 3h4a2.4 2.4 0 0 1 0 5h-4zM4.5 8h4.7a2.5 2.5 0 0 1 0 5H4.5z",
   italic: "M7 3h5M4 13h5M9.5 3l-3 10",
   underline: "M4.5 2.5v5a3.5 3.5 0 0 0 7 0v-5M4 13.5h8",
@@ -57,6 +64,17 @@ export function icon(name) {
   const svg = make("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" });
   svg.append(make("path", { d: ICONS[name] }));
   return svg;
+}
+
+/** The same color for the same address, every time. */
+export function avatar(name, key = name) {
+  let n = 0;
+  for (const c of key.toLowerCase()) n = (n * 31 + c.codePointAt(0)) >>> 0;
+  const letters = name.replace(/[^\p{L}\p{N}\s]/gu, " ").trim().split(/\s+/).filter(Boolean);
+  const text = [letters[0], letters.length > 1 ? letters.at(-1) : ""].map((w) => [...(w ?? "")][0] ?? "").join("").toUpperCase();
+  const el = h("span", { class: "avatar", "aria-hidden": "true" }, text || "?");
+  el.style.setProperty("--hue", String([8, 32, 85, 150, 185, 215, 260, 325][n % 8]));
+  return el;
 }
 
 export const errorText = (e) =>

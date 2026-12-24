@@ -5,15 +5,22 @@ use crate::compose::{self, Draft, EditorImage, File, Identity, InlineFile, Mode,
 use crate::html;
 use crate::message::{self, Attachment, Message, Thread, ThreadSummary, B64};
 use crate::transport::{Payload, Request, Transport};
+use crate::triage::{self, Choices, Home, Item, Place};
 use crate::{Error, Result};
 use base64::Engine;
 use futures::stream::{self, StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 const PAGE_SIZE: usize = 25;
+/// How far the home screen looks. Together with the messages it reads this has
+/// to stay well inside the quota for one minute.
+const HOME_INBOX: usize = 50;
+const HOME_SENT: usize = 20;
+/// After this long an answer is no longer expected.
+const WAIT_DAYS: i64 = 30;
 /// Requests at once when filling a page of the list.
 const PARALLEL: usize = 8;
 const KEEP_SUMMARIES: usize = 2000;
@@ -178,7 +185,10 @@ impl Client {
             query.push(("q", search.to_string()));
         }
         query.extend(page.map(|p| ("pageToken", p)));
+        self.page(query, in_trash).await
+    }
 
+    async fn page(&self, query: Vec<(&'static str, String)>, in_trash: bool) -> Result<Page> {
         let found = self.get("threads".into(), query).await?;
         let empty = Vec::new();
         let threads = found["threads"].as_array().unwrap_or(&empty);
@@ -191,6 +201,54 @@ impl Client {
             threads: summaries.into_iter().flatten().collect(),
             next: found["nextPageToken"].as_str().map(String::from),
         })
+    }
+
+    /// The inbox and recently sent mail, sorted by what they need.
+    pub async fn home(&self, choices: &Choices) -> Result<Home> {
+        let newest = |label: &str, n: usize| vec![("maxResults", n.to_string()), ("labelIds", label.to_string())];
+        let inbox = self.page(newest("INBOX", HOME_INBOX), false).await?;
+        let sent = self.page(newest("SENT", HOME_SENT), false).await?;
+        let more = inbox.next.is_some();
+        let known: HashSet<String> = inbox.threads.iter().map(|t| t.id.clone()).collect();
+        let all = inbox.threads.into_iter().chain(sent.threads.into_iter().filter(|t| !known.contains(&t.id)));
+        let sorting: Vec<_> = all.filter(|t| !t.only_draft).map(|t| self.sort(t, choices)).collect();
+        let sorted: Vec<Option<Item>> = stream::iter(sorting).buffered(PARALLEL).try_collect().await?;
+        let mut threads: Vec<Item> = sorted.into_iter().flatten().collect();
+        threads.sort_by_key(|i| (i.place, -i.thread.date_ms));
+        Ok(Home { threads, more })
+    }
+
+    /// `None` for sent mail that needs nothing.
+    async fn sort(&self, thread: ThreadSummary, choices: &Choices) -> Result<Option<Item>> {
+        let o = &thread.origin;
+        let kind = triage::kind(o, &thread.subject, choices);
+        let chosen = choices.thread(&thread);
+        let has_me = |list: &[Address]| list.iter().any(|a| self.me.is_me(a));
+        let may_need = chosen != Some(false)
+            && if o.mine {
+                let age = chrono::Utc::now().timestamp_millis() - thread.date_ms;
+                age < WAIT_DAYS * 86_400_000 && o.to.iter().any(|a| !self.me.is_me(a))
+            } else {
+                // With only a copy, the question is for someone else.
+                thread.in_inbox && (chosen == Some(true) || (kind == Place::Person && (has_me(&o.to) || !has_me(&o.cc))))
+            };
+        let mut ask = None;
+        if may_need {
+            ask = match self.message(&thread.last_message_id).await {
+                Ok(m) => triage::find_ask(&triage::own_text(&m)),
+                Err(e @ (Error::SignedOut(_) | Error::Network(_))) => return Err(e),
+                Err(_) => triage::find_ask(&thread.snippet),
+            };
+        }
+        let place = match (&ask, o.mine) {
+            (Some(_), true) => Place::Waiting,
+            (Some(_), false) => Place::Reply,
+            (None, false) if chosen == Some(true) && thread.in_inbox => Place::Reply,
+            _ if thread.in_inbox => kind,
+            _ => return Ok(None),
+        };
+        let sender = o.from.as_ref().map(triage::sender);
+        Ok(Some(Item { thread, place, ask, sender }))
     }
 
     /// Reading a thread's headers costs 40 of the 6,000 quota units a minute, so
@@ -206,7 +264,7 @@ impl Client {
                 }
             }
         }
-        let query = ["From", "To", "Subject"]
+        let query = message::SUMMARY_HEADERS
             .map(|h| ("metadataHeaders", h.to_string()))
             .into_iter()
             .chain([("format", "metadata".to_string())])
@@ -719,6 +777,51 @@ mod tests {
             self.1.fetch_add(1, Ordering::SeqCst);
             self.0.call(r).await
         }
+    }
+
+    #[tokio::test]
+    async fn home_sorts_by_what_mail_needs() {
+        let c = client().await;
+        let mut choices = Choices::default();
+        let home = c.home(&choices).await.unwrap();
+        let of = |h: &Home, p: Place| h.threads.iter().filter(|i| i.place == p).map(|i| i.thread.subject.clone()).collect::<Vec<_>>();
+        assert_eq!(of(&home, Place::Reply), ["Lake weekend: who is driving?", "Déjeuner mardi?"]);
+        assert_eq!(home.threads[0].ask.as_deref(), Some("Sam, are you in?"));
+        assert_eq!(of(&home, Place::Waiting), ["Bike for sale"]);
+        assert_eq!(of(&home, Place::Bill), ["Your invoice for December"]);
+        assert!(of(&home, Place::News)[0].starts_with("Winter sale"));
+        assert!(home.more && !of(&home, Place::Person).is_empty() && !of(&home, Place::Update).is_empty());
+        assert!(home.threads.iter().all(|i| i.thread.subject != "Gift ideas" && i.thread.subject != "You have won"));
+
+        // Moved by hand, either way.
+        let lake = &home.threads[0].thread;
+        choices.set_thread(&lake.id, &lake.last_message_id, Some(false));
+        let bill = home.threads.iter().find(|i| i.place == Place::Bill).unwrap().thread.clone();
+        choices.set_thread(&bill.id, &bill.last_message_id, Some(true));
+        choices.set_sender("news@trailtent.example", Some(Place::Update));
+        let home = c.home(&choices).await.unwrap();
+        assert_eq!(of(&home, Place::Reply), ["Your invoice for December", "Déjeuner mardi?"]);
+        assert!(of(&home, Place::Person).contains(&lake.subject) && of(&home, Place::News).is_empty());
+
+        // Answered without a question of my own: nothing is open any more.
+        let me = c.me.send_as[0].email.clone();
+        let dejeuner = find(&c, "from:renee").await;
+        let draft = Draft { mode: Mode::Reply, source_id: Some(dejeuner.last_message_id), from: me, to: "renee@example.com".into(),
+            subject: "Re: Déjeuner mardi?".into(), html: "Oui, avec plaisir.".into(), quote: true, cc: String::new(), bcc: String::new(), source_parts: vec![] };
+        c.send(c.prepare(&draft, vec![], vec![], Stage::Sending).await.unwrap()).await.unwrap();
+        let home = c.home(&choices).await.unwrap();
+        assert!(of(&home, Place::Person).contains(&"Déjeuner mardi?".to_string()) && !of(&home, Place::Waiting).contains(&"Déjeuner mardi?".to_string()));
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_home_costs_two_requests() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = Client::connect(Box::new(Counting(MockTransport::new(), calls.clone()))).await.unwrap();
+        c.home(&Choices::default()).await.unwrap();
+        let before = calls.load(Ordering::SeqCst);
+        assert!(before < 130, "{before}");
+        c.home(&Choices::default()).await.unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), before + 2);
     }
 
     #[tokio::test]

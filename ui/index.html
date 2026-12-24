@@ -61,12 +61,14 @@
 
     <section id="thread-pane" aria-label="Conversation">
       <div id="thread" tabindex="-1"></div>
+      <div id="dock" hidden><div id="dock-bar"></div></div>
     </section>
   </div>
 
   <form id="compose" hidden aria-label="Write a message">
     <header>
       <strong id="compose-title">New message</strong>
+      <button type="button" id="expand" class="tool" title="Open in a larger box" aria-label="Open in a larger box"></button>
       <button type="button" id="park" title="Set aside" aria-label="Set aside">–</button>
       <button type="button" id="close-compose" title="Save to Drafts and close" aria-label="Save to Drafts and close">×</button>
     </header>
@@ -75,7 +77,7 @@
       <label><span>To</span><input id="to" autocomplete="off" spellcheck="false"><button type="button" id="add-cc" class="link">Cc/Bcc</button></label>
       <label class="cc"><span>Cc</span><input id="cc" autocomplete="off" spellcheck="false"></label>
       <label class="cc"><span>Bcc</span><input id="bcc" autocomplete="off" spellcheck="false"></label>
-      <label><span>Subject</span><input id="subject" autocomplete="off"></label>
+      <label id="subject-row"><span>Subject</span><input id="subject" autocomplete="off"></label>
     </div>
     <div id="compose-body">
       <div id="editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message"></div>
@@ -100,6 +102,7 @@
   <dialog id="help"></dialog>
   <dialog id="viewer" aria-label="Photo"></dialog>
   <dialog id="color-menu" aria-labelledby="color-title"></dialog>
+  <dialog id="sort-menu" aria-labelledby="sort-title"></dialog>
   <dialog id="label-menu" aria-labelledby="label-title"></dialog>
 </body>
 </html>

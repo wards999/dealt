@@ -4,6 +4,7 @@ use mailcore::html::ImageRef;
 use mailcore::images::ImageFetcher;
 use mailcore::message::Message;
 use mailcore::outbox::Outbox;
+use mailcore::triage::Choices;
 use mailcore::{Error, Result};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -32,6 +33,8 @@ pub struct App {
     images: Mutex<BTreeMap<u64, Picture>>,
     files: Mutex<HashMap<u64, Arc<File>>>,
     counter: AtomicU64,
+    /// What the user sorted by hand; `None` until it is read from its file.
+    pub choices: Mutex<Option<Choices>>,
 }
 
 #[derive(Clone)]
@@ -54,6 +57,7 @@ impl App {
             images: Mutex::default(),
             files: Mutex::default(),
             counter: AtomicU64::new(1),
+            choices: Mutex::default(),
         })
     }
 
@@ -68,6 +72,7 @@ impl App {
     pub fn set_client(&self, client: Option<Client>, sample: bool) {
         *self.client.lock().unwrap() = client.map(Arc::new);
         self.sample.store(sample, Ordering::SeqCst);
+        *self.choices.lock().unwrap() = None;
         self.images.lock().unwrap().clear();
         self.files.lock().unwrap().clear();
     }

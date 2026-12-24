@@ -8,7 +8,23 @@ macOS Keychain.
 It can read, search, send, reply, forward, archive, trash, star, label and mark mail as
 read or unread. Point at a conversation in the list for quick buttons. Press `?` in the app for the keyboard shortcuts. Drag the
 dividers to change the column widths, or double-click one to reset it. The widths
-are the only thing the app keeps in a file (`layout.json` in its settings folder).
+are kept in `layout.json` in the app's settings folder.
+
+## Home
+
+The app opens on **Home**, which sorts the newest 50 conversations in your inbox:
+
+- **Reply to**: someone wrote to you last and asked something.
+- **Waiting for**: you asked something in the last 30 days and nobody has answered.
+- **Everything else**: other mail from people, bills, newsletters and updates.
+
+The sorting is a set of fixed rules that run on this computer: question marks and
+a few English phrases, and the headers and categories that newsletters and
+automatic mail carry. It will sometimes be wrong. **No reply needed** takes a
+conversation off the list until a new message arrives, and **Sort…** moves a
+conversation or everything from one sender. Those choices are kept in
+`sorting.json` in the settings folder, as Gmail's own IDs and hashed senders,
+without addresses or mail text. **Inbox** still shows everything unsorted.
 
 ## 1. Set up Google (once, about ten minutes)
 

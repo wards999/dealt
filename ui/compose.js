@@ -1,5 +1,5 @@
 import { $, h, invoke, listen, toast, errorText, fileSize, mailFrame, icon } from "./util.js";
-import { setUpEditor, insertPhoto, syncToolbar, closePopover } from "./editor.js";
+import { setUpEditor, insertPhoto, syncToolbar, closePopover, showFormatting } from "./editor.js";
 
 const LIMIT = 25 * 1024 * 1024;
 
@@ -188,9 +188,18 @@ function showError(text) {
   $("compose-error").hidden = !text;
 }
 
+/** Puts the box under the conversation it answers, or floating above the window. */
+function place(dock) {
+  if ($("compose").classList.contains("docked") !== Boolean(dock)) showFormatting(!dock);
+  $("compose").classList.toggle("docked", Boolean(dock));
+  if (dock) dock.append($("compose"));
+  else $("app").after($("compose"));
+}
+
 function show(d, error) {
   if (current) park();
   current = d;
+  place(options.dock(d));
   d.stopped = false;
   $("from").replaceChildren(...account.send_as.map((a) =>
     h("option", { value: a.email }, a.name ? `${a.name} <${a.email}>` : a.email)));
@@ -211,6 +220,7 @@ function show(d, error) {
   showState(d, ...(d.state ?? [""]));
   showFiles();
   $("compose").hidden = false;
+  options.changed();
   showParked();
   if (unsaved(d)) schedule(d);
   if (!d.to) $("to").focus();
@@ -226,6 +236,12 @@ function hide() {
   closePopover();
   $("compose").hidden = true;
   $("quote-frame").replaceChildren();
+  options.changed();
+}
+
+/** For when the conversation above the box goes away. */
+export function leaveDock() {
+  if (current && $("compose").classList.contains("docked")) park();
 }
 
 function park() {
@@ -278,6 +294,7 @@ const blank = { bcc: "", html: "", files: [], photos: [], source_files: [], mess
 const fresh = (d) => ({ ...blank, files: [], photos: [], source_files: [], message_ids: [], ...d });
 
 export async function compose(mode = "new", source = null, preset = {}) {
+  if (source && current?.source_id === source.id && current.mode === mode) return $("editor").focus();
   let start;
   try {
     start = await invoke("template", { mode, sourceId: source?.id ?? null });
@@ -432,6 +449,13 @@ export function setUpCompose(given) {
   $("discard").addEventListener("click", discard);
   $("discard").append(icon("trash"));
   $("park").addEventListener("click", park);
+  $("expand").append(icon("expand"));
+  $("expand").addEventListener("click", () => {
+    closePopover();
+    place(null);
+    options.changed();
+    $("editor").focus();
+  });
   $("compose").addEventListener("input", (e) => { if (!e.target.closest(".popover, #format-bar")) changed(); });
   $("add-cc").addEventListener("click", () => {
     for (const el of document.querySelectorAll(".cc")) el.hidden = false;
