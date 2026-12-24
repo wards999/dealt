@@ -17,6 +17,26 @@ export function h(tag, props = {}, ...children) {
   return el;
 }
 
+const ICONS = {
+  archive: "M2 3h12v3H2zM3 6v7h10V6M6.5 9h3",
+  trash: "M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.7 6.5v4.5M9.3 6.5v4.5",
+  inbox: "M2 9l2-6h8l2 6v4H2zM2 9h3.5l1 2h3l1-2H14",
+  read: "M2 6.5L8 2.5l6 4V13H2zM2 6.5l6 4 6-4",
+  unread: "M2 3.5h12v9H2zM2 4l6 5 6-5",
+  label: "M2 3h7l5 5-5 5H2zM5 8h.01",
+};
+
+export function icon(name) {
+  const make = (tag, props) => {
+    const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [key, value] of Object.entries(props)) el.setAttribute(key, value);
+    return el;
+  };
+  const svg = make("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" });
+  svg.append(make("path", { d: ICONS[name] }));
+  return svg;
+}
+
 export const errorText = (e) =>
   e?.kind === "network" ? `Could not reach Google. Check your connection. (${e.message})`
   : e?.kind === "api" ? `Gmail refused the request: ${e.message}`

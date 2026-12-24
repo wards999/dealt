@@ -1,4 +1,4 @@
-import { $, h, invoke, toast, errorText, shortDate, fullDate, fileSize, mailFrame } from "./util.js";
+import { $, h, invoke, toast, errorText, shortDate, fullDate, fileSize, mailFrame, icon } from "./util.js";
 import { compose, setUpCompose, setComposeAccount } from "./compose.js";
 import { setUpLayout } from "./layout.js";
 
@@ -191,7 +191,9 @@ function drawRow(t, i) {
     h("span", { class: "date" }, shortDate(t.date_ms)),
     h("span", { class: "subject" }, t.subject || "(no subject)"),
     h("span", { class: "snippet" }, t.snippet),
-    rowTags(t));
+    rowTags(t),
+    h("span", { class: "quick" }, ...actionsFor([t]).map((a) =>
+      h("button", { type: "button", title: a.name, "aria-label": a.name, onclick: (e) => { e.stopPropagation(); a.run([t.id]); } }, icon(a.icon)))));
 }
 
 function drawList(note) {
@@ -205,19 +207,29 @@ function drawList(note) {
 
 const button = (label, run, key) => h("button", { type: "button", title: key ? `${label} (${key})` : null, onclick: run }, label);
 
-function actionButtons() {
+/** What can be done with these conversations here. `run` takes their IDs. */
+function actionsFor(chosen) {
   const place = search ? "" : view;
-  const chosen = targets().map(row).filter(Boolean);
-  const unread = chosen.some((t) => t.unread);
+  const make = (name, icon, action, key) => ({ name, icon, key, run: (ids) => act(action, ids) });
   return [
-    place === "trash" ? button("Move to inbox", () => act("untrash"))
-    : place === "spam" ? button("Not spam", () => act("move_to_inbox"))
-    : chosen.some((t) => t.in_inbox) ? button("Archive", () => act("archive"), "e")
-    : button("Move to inbox", () => act("move_to_inbox")),
-    place !== "trash" && button("Trash", () => act("trash"), "#"),
-    unread ? button("Mark read", () => act("mark_read"), "Shift+I") : button("Mark unread", () => act("mark_unread"), "Shift+U"),
-    button("Label…", chooseLabels, "l"),
-  ];
+    place === "trash" ? make("Move to inbox", "inbox", "untrash")
+    : place === "spam" ? make("Not spam", "inbox", "move_to_inbox")
+    : chosen.some((t) => t.in_inbox) ? make("Archive", "archive", "archive", "e")
+    : make("Move to inbox", "inbox", "move_to_inbox"),
+    place !== "trash" && make("Trash", "trash", "trash", "#"),
+    chosen.some((t) => t.unread) ? make("Mark read", "read", "mark_read", "Shift+I") : make("Mark unread", "unread", "mark_unread", "Shift+U"),
+    { name: "Label…", icon: "label", key: "l", run: chooseLabels },
+  ].filter(Boolean);
+}
+
+const actionButtons = () => actionsFor(targets().map(row).filter(Boolean)).map((a) => button(a.name, () => a.run(targets()), a.key));
+
+/** Takes rows out of the list, keeping the cursor on its conversation. */
+function dropRows(ids) {
+  const at = threads[cursor]?.id;
+  threads = threads.filter((t) => !ids.has(t.id));
+  const now = threads.findIndex((t) => t.id === at);
+  cursor = now === -1 ? Math.min(cursor, threads.length - 1) : now;
 }
 
 function go(to, text = "") {
@@ -313,9 +325,8 @@ async function act(action, ids = targets()) {
   }
   const leaves = action === "trash" || (action === "archive" && place === "inbox") || (DONE[action] && (place === "trash" || place === "spam"));
   const gone = new Set(list.map((t) => t.id));
-  if (leaves) threads = threads.filter((t) => !gone.has(t.id));
-  if (DONE[action]) checked.clear();
-  cursor = Math.min(cursor, threads.length - 1);
+  if (leaves) dropRows(gone);
+  if (DONE[action]) for (const id of gone) checked.delete(id);
   if (open && gone.has(open.thread.id)) {
     if (leaves || action === "mark_unread") closeThread();
     else drawThreadBar();
@@ -353,9 +364,9 @@ async function act(action, ids = targets()) {
 }
 
 /** Opens the label list for the conversations an action would apply to. */
-function chooseLabels() {
+function chooseLabels(ids = targets()) {
   // Kept from here on, so a refresh behind the box cannot change what it is for.
-  const chosen = targets().map((id) => row(id) ?? (open?.thread.id === id ? open.summary : null)).filter(Boolean);
+  const chosen = ids.map((id) => row(id) ?? (open?.thread.id === id ? open.summary : null)).filter(Boolean);
   if (!chosen.length) return;
   const menu = $("label-menu");
   const boxes = (labels ?? []).map((l) => {
@@ -403,11 +414,10 @@ async function setLabels(chosen, add, remove) {
   for (const t of list) t.labels = [...new Set([...t.labels, ...add])].filter((l) => !remove.includes(l));
   if (open && ids.has(open.thread.id)) open.summary.labels = list.find((t) => t.id === open.thread.id).labels;
   if (!search && remove.includes(labelId())) {
-    threads = threads.filter((t) => !ids.has(t.id));
-    cursor = Math.min(cursor, threads.length - 1);
+    dropRows(ids);
     if (open && ids.has(open.thread.id)) closeThread();
   }
-  checked.clear();
+  for (const id of ids) checked.delete(id);
   drawList();
   if (open) { drawThreadBar(); drawThreadLabels(); }
 
@@ -469,7 +479,7 @@ async function openThread(summary) {
 
 function drawThreadBar() {
   const bar = $("thread").querySelector(".bar");
-  bar?.replaceChildren(button("Back", () => { closeThread(); drawList(); }, "u"), ...(checked.size ? [] : actionButtons()).filter(Boolean));
+  bar?.replaceChildren(button("Back", () => { closeThread(); drawList(); }, "u"), ...(checked.size ? [] : actionButtons()));
 }
 
 function showNewMessageNotice(summary) {
@@ -619,7 +629,7 @@ function keys(e) {
     x: () => threads[cursor] && toggle(threads[cursor].id),
     e: () => act("archive"), "#": () => view !== "trash" && act("trash"), Delete: () => view !== "trash" && act("trash"),
     s: () => act(at.every((t) => t.starred) ? "unstar" : "star"),
-    l: chooseLabels,
+    l: () => chooseLabels(),
     I: () => act("mark_read"), U: () => act("mark_unread"),
     z: () => { if (lastUndo) { lastUndo.close(); lastUndo.run(); } },
     c: () => compose(), r: last && (() => compose("reply", last)), a: last && (() => compose("reply_all", last)), f: last && (() => compose("forward", last)),
