@@ -19,7 +19,7 @@ let lastUndo = null;
 
 // ---------- Signing in ----------
 
-function showWelcome(status, error) {
+function showWelcome(status, error, ended = false) {
   account = null;
   open = null;
   threads = [];
@@ -32,6 +32,8 @@ function showWelcome(status, error) {
   $("choose-client").textContent = status.has_client ? "Choose another…" : "Choose file…";
   $("sign-in").disabled = !status.has_client;
   $("cancel-sign-in").hidden = true;
+  // Not offered when Google itself ended the sign-in.
+  $("saved-sign-in").hidden = !status.has_sign_in || ended;
   $("welcome-error").textContent = error ?? "";
   $("welcome-error").hidden = !error;
 }
@@ -54,7 +56,7 @@ async function enter(command) {
     status = await invoke(command);
   } catch (e) {
     const fallback = await invoke("status").catch(() => ({ has_client: false }));
-    return showWelcome(fallback, errorText(e));
+    return showWelcome(fallback, errorText(e), e?.kind === "signed_out");
   }
   if (status.account) showMailbox(status.account);
   else showWelcome(status);
@@ -64,7 +66,7 @@ async function enter(command) {
 async function failed(e) {
   if (e?.kind === "signed_out") {
     const status = await invoke("status").catch(() => ({ has_client: true }));
-    showWelcome(status, e.message);
+    showWelcome(status, e.message, true);
   } else toast(errorText(e));
 }
 
@@ -94,7 +96,7 @@ function drawRow(t, i) {
   const classes = ["row", t.unread && "unread", open?.thread.id === t.id && "open", i === cursor && "cursor"].filter(Boolean).join(" ");
   const box = h("input", { type: "checkbox", "aria-label": `Select ${t.subject}`, onclick: (e) => { e.stopPropagation(); toggle(t.id); } });
   box.checked = checked.has(t.id);
-  return h("li", { class: classes, onclick: () => { cursor = i; openThread(t); } },
+  return h("li", { class: classes, onclick: () => openThread(t) },
     box,
     h("button", { type: "button", class: t.starred ? "star on" : "star", "aria-label": t.starred ? "Remove star" : "Star",
       onclick: (e) => { e.stopPropagation(); act(t.starred ? "unstar" : "star", [t.id]); } }, t.starred ? "★" : "☆"),
@@ -275,6 +277,11 @@ function closeThread() {
 
 async function openThread(summary) {
   const run = ++threadRun;
+  // Until the new one is here, actions must not reach the previous one.
+  open = null;
+  const at = threads.findIndex((t) => t.id === summary.id);
+  if (at !== -1) cursor = at;
+  drawList();
   $("app").classList.add("reading");
   $("thread").replaceChildren(h("div", { class: "empty" }, "Loading…"));
   let thread;
@@ -409,7 +416,7 @@ function move(step) {
   cursor = Math.max(0, Math.min(threads.length - 1, cursor + step));
   drawList();
   $("threads").children[cursor].scrollIntoView({ block: "nearest" });
-  if (open) openThread(threads[cursor]);
+  if ($("app").classList.contains("reading")) openThread(threads[cursor]);
 }
 
 let afterG = 0;
@@ -430,11 +437,12 @@ function keys(e) {
   if (e.key === "Enter" && e.target.tagName === "BUTTON") return;
 
   const last = open?.thread.messages.findLast((m) => !m.labels.includes("DRAFT"));
+  const reading = $("app").classList.contains("reading");
   const at = targets().map(row).filter(Boolean);
   const jump = Date.now() - afterG < 1200 && { i: "inbox", s: "starred", t: "sent", a: "all" }[e.key];
   afterG = 0;
   const run = jump ? () => { closeThread(); go(jump); } : {
-    j: () => move(1), k: () => move(-1), ArrowDown: !open && (() => move(1)), ArrowUp: !open && (() => move(-1)),
+    j: () => move(1), k: () => move(-1), ArrowDown: !reading && (() => move(1)), ArrowUp: !reading && (() => move(-1)),
     o: () => threads[cursor] && openThread(threads[cursor]),
     Enter: () => threads[cursor] && openThread(threads[cursor]),
     u: () => { closeThread(); drawList(); }, Escape: () => { closeThread(); drawList(); },
@@ -466,6 +474,7 @@ $("sign-in").addEventListener("click", () => {
   enter("sign_in");
 });
 $("cancel-sign-in").addEventListener("click", () => invoke("cancel_sign_in"));
+$("retry").addEventListener("click", () => enter("start"));
 $("open-sample").addEventListener("click", () => enter("open_sample"));
 $("sign-out").addEventListener("click", async () => {
   try {

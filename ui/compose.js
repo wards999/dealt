@@ -177,6 +177,11 @@ function finished(result) {
   afterSend();
 }
 
+function keys(e) {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); }
+  else if (e.key === "Escape") { e.preventDefault(); park(); }
+}
+
 export function setUpCompose(options) {
   afterSend = options.afterSend;
   listen("send-result", ({ payload }) => finished(payload));
@@ -205,7 +210,8 @@ export function setUpCompose(options) {
     const body = await invoke("quoted_body", { id: d.source_id, mode: d.mode }).catch((e) => showError(errorText(e)));
     if (!body || current !== d) return;
     $("show-quote").hidden = true;
-    $("quote-frame").replaceChildren(h("div", { class: "mail" }, mailFrame(body.document)));
+    $("quote-frame").replaceChildren(h("div", { class: "mail" }, mailFrame(body.document, { onKey: keys })));
+    $("editor").focus(); // the button that had the focus is gone
   });
   for (const b of document.querySelectorAll("[data-format]")) {
     b.addEventListener("mousedown", (e) => e.preventDefault()); // keep the selection
@@ -219,10 +225,7 @@ export function setUpCompose(options) {
   };
   $("editor").addEventListener("paste", (e) => insert(e, e.clipboardData));
   $("editor").addEventListener("drop", (e) => insert(e, e.dataTransfer));
-  $("compose").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); }
-    else if (e.key === "Escape") { e.preventDefault(); park(); }
-  });
+  $("compose").addEventListener("keydown", keys);
 }
 
 export function setComposeAccount(a) {

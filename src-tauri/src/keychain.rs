@@ -3,7 +3,7 @@
 use mailcore::auth::ClientConfig;
 use mailcore::{Error, Result};
 
-const SERVICE: &str = "gmail-app";
+const SERVICE: &str = if cfg!(test) { "gmail-app-test" } else { "gmail-app" };
 const CLIENT: &str = "oauth-client";
 // LATER(accounts): one entry per address.
 const TOKEN: &str = "refresh-token";
@@ -46,5 +46,20 @@ pub fn forget_refresh_token() -> Result<()> {
     match keyring::Entry::new(SERVICE, TOKEN).and_then(|e| e.delete_credential()) {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(failed(e)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Uses the real system keychain, under a separate name.
+    #[test]
+    fn a_token_is_kept_and_forgotten() {
+        save_refresh_token("sample").unwrap();
+        assert_eq!(refresh_token().unwrap().as_deref(), Some("sample"));
+        forget_refresh_token().unwrap();
+        assert_eq!(refresh_token().unwrap(), None);
+        forget_refresh_token().unwrap();
     }
 }

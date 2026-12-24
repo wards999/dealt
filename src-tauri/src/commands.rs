@@ -36,6 +36,8 @@ pub struct Account {
 pub struct Status {
     account: Option<Account>,
     has_client: bool,
+    /// There is a saved sign-in, which may just have been out of reach.
+    has_sign_in: bool,
 }
 
 fn account(app: &App) -> Option<Account> {
@@ -81,7 +83,11 @@ pub async fn start(app: Shared<'_>) -> Result<Status> {
 
 #[tauri::command]
 pub async fn status(app: Shared<'_>) -> Result<Status> {
-    Ok(Status { account: account(&app), has_client: keychain::client()?.is_some() })
+    Ok(Status {
+        account: account(&app),
+        has_client: keychain::client()?.is_some(),
+        has_sign_in: keychain::refresh_token()?.is_some(),
+    })
 }
 
 #[tauri::command]

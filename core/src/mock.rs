@@ -345,7 +345,7 @@ impl MockTransport {
         let trip = add(Mail {
             from: "Priya Shah <priya@example.com>", to: "Sam Reed <sam.reed@example.com>, Leo Marsh <leo@example.com>",
             subject: "Lake weekend: who is driving?", id: "trip-1@example.com", parent: None,
-            rest: html("<p>Hi both,</p><p>The cabin is booked from <b>Friday at 16:00</b>. Can one of you drive?</p><p>Map: <a href=\"https://example.com/map?a=1&b=2\">example.com/map</a></p><p>Priya</p>"),
+            rest: html("<p>Hi both,</p><p>The cabin is booked from <b>Friday at 16:00</b>. Can one of you drive?</p><p>Map: <a href=\"https://example.com/map?a=1&b=2\">example.com/map</a></p><p>Questions? <a href=\"mailto:priya@example.com?subject=Lake%20questions&amp;body=Hi%0AThere\">Write to me</a></p><p>Priya</p>"),
         }, &["INBOX"], 300, None);
         add(Mail {
             from: "Leo Marsh <leo@example.com>", to: "Priya Shah <priya@example.com>, Sam Reed <sam.reed@example.com>",
