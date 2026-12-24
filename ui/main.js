@@ -1,0 +1,492 @@
+import { $, h, invoke, toast, errorText, shortDate, fullDate, fileSize, mailFrame } from "./util.js";
+import { compose, setUpCompose, setComposeAccount } from "./compose.js";
+
+const VIEWS = { inbox: "Inbox", starred: "Starred", sent: "Sent", all: "All mail", spam: "Spam", trash: "Trash" };
+const REFRESH_SECONDS = 60;
+
+let account = null;
+let view = "inbox";
+let search = "";
+let threads = [];
+let next = null;
+let pages = 0;
+let cursor = -1;
+const checked = new Set();
+let open = null; // { thread, summary }
+let listRun = 0; // newer loads make older answers void
+let threadRun = 0;
+let lastUndo = null;
+
+// ---------- Signing in ----------
+
+function showWelcome(status, error) {
+  account = null;
+  open = null;
+  threads = [];
+  checked.clear();
+  setComposeAccount(null);
+  document.title = "Gmail App";
+  $("app").hidden = true;
+  $("welcome").hidden = false;
+  $("client-ready").hidden = !status.has_client;
+  $("choose-client").textContent = status.has_client ? "Choose another…" : "Choose file…";
+  $("sign-in").disabled = !status.has_client;
+  $("cancel-sign-in").hidden = true;
+  $("welcome-error").textContent = error ?? "";
+  $("welcome-error").hidden = !error;
+}
+
+function showMailbox(a) {
+  account = a;
+  setComposeAccount(a);
+  $("welcome").hidden = true;
+  $("app").hidden = false;
+  $("email").textContent = a.email;
+  $("sample-badge").hidden = !a.sample;
+  $("sign-out").textContent = a.sample ? "Leave sample" : "Sign out";
+  closeThread();
+  go("inbox");
+}
+
+async function enter(command) {
+  let status;
+  try {
+    status = await invoke(command);
+  } catch (e) {
+    const fallback = await invoke("status").catch(() => ({ has_client: false }));
+    return showWelcome(fallback, errorText(e));
+  }
+  if (status.account) showMailbox(status.account);
+  else showWelcome(status);
+}
+
+/** Reports a problem, and returns to the sign-in page when Google ended the session. */
+async function failed(e) {
+  if (e?.kind === "signed_out") {
+    const status = await invoke("status").catch(() => ({ has_client: true }));
+    showWelcome(status, e.message);
+  } else toast(errorText(e));
+}
+
+// ---------- The list ----------
+
+const row = (id) => threads.find((t) => t.id === id);
+const inTrash = () => search ? /in:(trash|anywhere)/i.test(search) : view === "trash";
+
+function drawViews(unread) {
+  if (unread !== undefined) drawViews.unread = unread;
+  const count = drawViews.unread;
+  $("views").replaceChildren(...Object.entries(VIEWS).map(([id, name]) =>
+    h("li", {}, h("button", { type: "button", "aria-current": !search && id === view ? "page" : null, onclick: () => go(id) },
+      h("span", {}, name), id === "inbox" && count ? h("span", {}, String(count)) : null))));
+  document.title = `${count ? `(${count}) ` : ""}${search ? "Search" : VIEWS[view]} · Gmail App`;
+}
+
+function who(t) {
+  const sent = view === "sent" && !search;
+  if (sent) return `To: ${t.recipients.join(", ")}`;
+  const mine = (s) => account.send_as.some((a) => a.email.toLowerCase() === s.email.toLowerCase());
+  const names = t.senders.map((s) => mine(s) ? "me" : t.senders.length > 1 ? s.name.split(/[\s@]/)[0] : s.name);
+  return names.join(", ") + (t.message_count > 1 ? ` (${t.message_count})` : "");
+}
+
+function drawRow(t, i) {
+  const classes = ["row", t.unread && "unread", open?.thread.id === t.id && "open", i === cursor && "cursor"].filter(Boolean).join(" ");
+  const box = h("input", { type: "checkbox", "aria-label": `Select ${t.subject}`, onclick: (e) => { e.stopPropagation(); toggle(t.id); } });
+  box.checked = checked.has(t.id);
+  return h("li", { class: classes, onclick: () => { cursor = i; openThread(t); } },
+    box,
+    h("button", { type: "button", class: t.starred ? "star on" : "star", "aria-label": t.starred ? "Remove star" : "Star",
+      onclick: (e) => { e.stopPropagation(); act(t.starred ? "unstar" : "star", [t.id]); } }, t.starred ? "★" : "☆"),
+    h("span", { class: "who" }, who(t)),
+    h("span", { class: "date" }, shortDate(t.date_ms)),
+    h("span", { class: "subject" }, t.subject || "(no subject)"),
+    h("span", { class: "snippet" }, t.snippet));
+}
+
+function drawList(note) {
+  $("threads").replaceChildren(...threads.map(drawRow));
+  $("more").hidden = !next;
+  $("list-note").textContent = note ?? (threads.length || next ? "" : search ? "Nothing found" : "Nothing here");
+  const n = checked.size;
+  $("bulk").hidden = !n;
+  if (n) $("bulk").replaceChildren(h("span", {}, `${n} selected`), ...actionButtons(), button("Clear", () => { checked.clear(); drawList(); }));
+}
+
+const button = (label, run, key) => h("button", { type: "button", title: key ? `${label} (${key})` : null, onclick: run }, label);
+
+function actionButtons() {
+  const place = search ? "" : view;
+  const chosen = targets().map(row).filter(Boolean);
+  const unread = chosen.some((t) => t.unread);
+  return [
+    place === "trash" ? button("Move to inbox", () => act("untrash"))
+    : place === "spam" ? button("Not spam", () => act("move_to_inbox"))
+    : chosen.some((t) => t.in_inbox) ? button("Archive", () => act("archive"), "e")
+    : button("Move to inbox", () => act("move_to_inbox")),
+    place !== "trash" && button("Trash", () => act("trash"), "#"),
+    unread ? button("Mark read", () => act("mark_read"), "Shift+I") : button("Mark unread", () => act("mark_unread"), "Shift+U"),
+  ];
+}
+
+function go(to, text = "") {
+  view = to;
+  search = text;
+  $("search").value = text;
+  cursor = -1;
+  checked.clear();
+  threads = [];
+  next = null;
+  drawViews();
+  drawList("Loading…");
+  load();
+}
+
+async function load(more = false) {
+  const run = ++listRun;
+  $("more").disabled = true;
+  try {
+    const page = await invoke("list", { view, search, page: more ? next : null });
+    if (run !== listRun) return;
+    const known = new Set(threads.map((t) => t.id));
+    threads = more ? [...threads, ...page.threads.filter((t) => !known.has(t.id))] : page.threads;
+    pages = more ? pages + 1 : 1;
+    next = page.next;
+    drawList();
+    countUnread();
+  } catch (e) {
+    if (run !== listRun) return;
+    drawList(threads.length ? "" : errorText(e));
+    if (e.kind === "signed_out" || threads.length) failed(e);
+  } finally {
+    $("more").disabled = false;
+  }
+}
+
+const countUnread = () => invoke("unread_count").then(drawViews).catch(() => {});
+
+/** Brings in new mail without losing the place, the selection or loaded pages. */
+async function refresh(quiet) {
+  if (!account) return;
+  const run = ++listRun;
+  try {
+    const page = await invoke("list", { view, search, page: null });
+    if (run !== listRun) return;
+    const at = threads[cursor]?.id;
+    const fresh = new Set(page.threads.map((t) => t.id));
+    const oldest = page.threads.at(-1)?.date_ms ?? 0;
+    // Rows newer than this page's end that are not in it have left this view.
+    const rest = pages > 1 ? threads.filter((t) => !fresh.has(t.id) && t.date_ms <= oldest) : [];
+    if (pages <= 1) next = page.next;
+    threads = [...page.threads, ...rest];
+    cursor = threads.findIndex((t) => t.id === at);
+    for (const id of checked) if (!row(id)) checked.delete(id);
+    drawList();
+    countUnread();
+    const now = open && row(open.thread.id);
+    if (now && now.message_count > open.thread.messages.length) showNewMessageNotice(now);
+  } catch (e) {
+    if (run === listRun && (!quiet || e.kind === "signed_out")) failed(e);
+  }
+}
+
+// ---------- Actions ----------
+
+/** The selected conversations, else the open one, else the one at the cursor. */
+function targets() {
+  if (checked.size) return [...checked];
+  if (open) return [open.thread.id];
+  return threads[cursor] ? [threads[cursor].id] : [];
+}
+
+const send = (action, list) =>
+  invoke("act", { action, targets: list.map((t) => ({ id: t.id, last_message_id: t.last_message_id })) })
+    .then((r) => { if (r.error) throw r.error; });
+
+const DONE = { archive: "Archived", trash: "Moved to trash", untrash: "Moved to inbox", move_to_inbox: "Moved to inbox" };
+
+async function act(action, ids = targets()) {
+  let list = ids.map((id) => row(id) ?? (open?.thread.id === id ? open.summary : null)).filter(Boolean);
+  if (action === "archive") list = list.filter((t) => t.in_inbox);
+  if (!list.length) return;
+  const before = list.map((t) => ({ ...t }));
+  const place = search ? "" : view;
+
+  for (const t of list) {
+    if (action === "star" || action === "unstar") t.starred = action === "star";
+    if (action === "mark_read" || action === "mark_unread") t.unread = action === "mark_unread";
+    if (action === "archive" || action === "trash") t.in_inbox = false;
+    if (action === "move_to_inbox" || action === "untrash") t.in_inbox = true;
+  }
+  const leaves = action === "trash" || (action === "archive" && place === "inbox") || (DONE[action] && (place === "trash" || place === "spam"));
+  const gone = new Set(list.map((t) => t.id));
+  if (leaves) threads = threads.filter((t) => !gone.has(t.id));
+  if (DONE[action]) checked.clear();
+  cursor = Math.min(cursor, threads.length - 1);
+  if (open && gone.has(open.thread.id)) {
+    if (leaves || action === "mark_unread") closeThread();
+    else drawThreadBar();
+  }
+  drawList();
+
+  try {
+    await send(action, list);
+    if (action === "untrash") await send("move_to_inbox", list);
+  } catch (e) {
+    await failed(e);
+    return refresh(true);
+  }
+  countUnread();
+  if (!DONE[action]) return;
+  const undo = async () => {
+    lastUndo = null;
+    try {
+      const inboxed = before.filter((t) => t.in_inbox);
+      if (action === "trash") {
+        await send("untrash", before);
+        if (inboxed.length) await send("move_to_inbox", inboxed);
+      } else if (action === "archive") await send("move_to_inbox", before);
+      else if (action === "untrash") await send("trash", before);
+      else await send("archive", before);
+    } catch (e) { await failed(e); }
+    refresh(true);
+  };
+  // Leaving spam cannot be undone here: this version does not mark spam.
+  const canUndo = place !== "spam";
+  lastUndo?.close();
+  const close = toast(before.length > 1 ? `${DONE[action]}: ${before.length} conversations` : DONE[action],
+    { seconds: 8, actions: canUndo ? { Undo: undo } : {} });
+  lastUndo = canUndo ? { close, run: undo } : null;
+}
+
+function toggle(id) {
+  if (!checked.delete(id)) checked.add(id);
+  drawList();
+}
+
+// ---------- Reading ----------
+
+function closeThread() {
+  open = null;
+  threadRun++;
+  $("app").classList.remove("reading");
+  $("thread").replaceChildren(h("div", { class: "empty" }, "Choose a conversation to read it"));
+}
+
+async function openThread(summary) {
+  const run = ++threadRun;
+  $("app").classList.add("reading");
+  $("thread").replaceChildren(h("div", { class: "empty" }, "Loading…"));
+  let thread;
+  try {
+    thread = await invoke("open_thread", { id: summary.id, inTrash: inTrash() });
+  } catch (e) {
+    if (run !== threadRun) return;
+    closeThread();
+    return failed(e);
+  }
+  if (run !== threadRun) return;
+  open = { thread, summary };
+  drawThread();
+  if (summary.unread) act("mark_read", [summary.id]);
+  else drawList();
+}
+
+function drawThreadBar() {
+  const bar = $("thread").querySelector(".bar");
+  bar?.replaceChildren(button("Back", () => { closeThread(); drawList(); }, "u"), ...(checked.size ? [] : actionButtons()).filter(Boolean));
+}
+
+function showNewMessageNotice(summary) {
+  if ($("new-message")) return;
+  $("thread").querySelector("h2")?.after(h("div", { class: "notice", id: "new-message" },
+    "There is a new message in this conversation.", button("Show it", () => openThread(summary))));
+}
+
+function drawThread() {
+  const { thread } = open;
+  const last = thread.messages.findLastIndex((m) => !m.labels.includes("DRAFT"));
+  const parts = thread.messages.map((m, i) =>
+    drawMessage(m, i === last || thread.messages.length === 1 || m.labels.includes("UNREAD"), i === last));
+  $("thread").replaceChildren(h("div", { class: "bar" }), h("h2", {}, thread.subject || "(no subject)"), ...parts);
+  drawThreadBar();
+  const newest = parts[last];
+  if (last > 0) newest.scrollIntoView();
+  else $("thread").scrollTop = 0;
+  $("thread").focus({ preventScroll: true });
+}
+
+function drawMessage(m, expanded, isLast) {
+  const names = (list) => list.map((a) => a.name ? `${a.name} <${a.email}>` : a.email).join(", ");
+  const detail = h("span", { class: "detail" });
+  const content = h("div", { class: "content" });
+  const head = h("button", { type: "button", class: "head" },
+    h("span", { class: "from" }, h("b", {}, m.from?.name ?? m.from?.email ?? "(unknown sender)"),
+      m.from?.name ? h("span", { class: "address" }, ` ${m.from.email}`) : null,
+      m.labels.includes("DRAFT") ? h("span", { class: "address" }, " · Draft (edit it in Gmail)") : null),
+    h("time", {}, fullDate(m.date_ms)), detail);
+  const box = h("article", { class: "message" }, head, content);
+
+  const set = (value) => {
+    box.toggleAttribute("data-open", value);
+    head.setAttribute("aria-expanded", value);
+    content.hidden = !value;
+    detail.textContent = value
+      ? [["To", m.to], ["Cc", m.cc], ["Bcc", m.bcc]].filter(([, l]) => l.length).map(([n, l]) => `${n}: ${names(l)}`).join(" · ")
+      : m.snippet;
+    if (value && !content.firstChild) fill();
+  };
+  const fill = () => {
+    const body = h("div", {}, "Loading…");
+    const files = m.attachments.filter((a) => !a.inline);
+    content.append(body, h("ul", { class: "files" }, ...files.map((a) =>
+      h("li", {}, h("span", { class: "name", title: a.filename }, a.filename), h("span", { class: "quiet" }, fileSize(a.size)),
+        h("button", { type: "button", class: "link", "aria-label": `Save ${a.filename}`, onclick: (e) => saveFile(m, a, e.target) }, "Save…")))));
+    if (isLast) {
+      content.append(h("div", { class: "reply-row" }, button("Reply", () => compose("reply", m), "r"),
+        button("Reply all", () => compose("reply_all", m), "a"), button("Forward", () => compose("forward", m), "f")));
+    }
+    showBody(m, body, false);
+  };
+  head.addEventListener("click", () => set(content.hidden));
+  set(expanded);
+  return box;
+}
+
+async function showBody(m, place, allowImages) {
+  let body;
+  try {
+    body = await invoke("message_body", { id: m.id, allowImages });
+  } catch (e) {
+    place.replaceChildren(h("p", { class: "error" }, errorText(e)), button("Try again", () => showBody(m, place, allowImages)));
+    return;
+  }
+  const n = body.blocked_images;
+  const mail = h("div", { class: "mail" });
+  mail.append(mailFrame(body.document, { onKey: keys, onReady: (doc, fit) => foldQuote(doc, mail, fit) }));
+  place.replaceChildren(...(n ? [h("div", { class: "notice" },
+    h("span", {}, n === 1 ? "1 remote image blocked. Showing it can tell the sender you opened this." : `${n} remote images blocked. Showing them can tell the sender you opened this.`),
+    button("Show images", () => showBody(m, place, true)))] : []), mail);
+}
+
+/** Hides the repeated earlier messages at the end of a reply. */
+function foldQuote(doc, mail, fit) {
+  const quote = doc.querySelector(".gmail_quote, blockquote[type=cite]");
+  if (!quote || open?.thread.messages.length < 2 || /^\W*(forwarded message|begin forwarded)/i.test(quote.textContent.trim())) return;
+  if (doc.body.textContent.replace(quote.textContent, "").trim() === "") return;
+  quote.style.display = "none";
+  mail.after(h("button", { type: "button", class: "dots", title: "Show or hide quoted text", "aria-label": "Show or hide quoted text", onclick: () => {
+    quote.style.display = quote.style.display ? "" : "none";
+    fit();
+  } }, "•••"));
+}
+
+async function saveFile(m, a, from) {
+  from.disabled = true;
+  try {
+    const name = await invoke("save_attachment", { messageId: m.id, partId: a.part_id });
+    if (name) toast(`Saved ${name}`);
+  } catch (e) { failed(e); }
+  from.disabled = false;
+}
+
+// ---------- Keyboard ----------
+
+const HELP = [["j / k", "Next / previous"], ["o or Enter", "Open"], ["u or Esc", "Back to list"], ["x", "Select"],
+  ["e", "Archive"], ["#", "Trash"], ["s", "Star"], ["z", "Undo"], ["Shift+I / Shift+U", "Mark read / unread"], ["c", "Compose"],
+  ["r / a / f", "Reply / all / forward"], ["Ctrl+Enter", "Send"], ["/", "Search"], ["g then i, s, t, a", "Inbox, starred, sent, all"],
+  ["Ctrl+R", "Refresh"], ["?", "This list"]];
+
+function showHelp() {
+  $("help").replaceChildren(h("h2", {}, "Keyboard shortcuts"),
+    h("dl", {}, ...HELP.flatMap(([k, d]) => [h("dt", {}, h("kbd", {}, k)), h("dd", {}, d)])),
+    button("Close", () => $("help").close()));
+  $("help").showModal();
+}
+
+function move(step) {
+  if (!threads.length) return;
+  cursor = Math.max(0, Math.min(threads.length - 1, cursor + step));
+  drawList();
+  $("threads").children[cursor].scrollIntoView({ block: "nearest" });
+  if (open) openThread(threads[cursor]);
+}
+
+let afterG = 0;
+function keys(e) {
+  if (!account || $("help").open) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r" || e.key === "F5") {
+    e.preventDefault();
+    return refresh();
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  // By name, not by class: a key press in a mail frame comes from another document.
+  const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== "checkbox" || e.target.isContentEditable;
+  if (typing) {
+    if (e.key === "Escape" && e.target === $("search")) e.target.blur();
+    return;
+  }
+  if (e.target.closest?.("#compose")) return;
+  if (e.key === "Enter" && e.target.tagName === "BUTTON") return;
+
+  const last = open?.thread.messages.findLast((m) => !m.labels.includes("DRAFT"));
+  const at = targets().map(row).filter(Boolean);
+  const jump = Date.now() - afterG < 1200 && { i: "inbox", s: "starred", t: "sent", a: "all" }[e.key];
+  afterG = 0;
+  const run = jump ? () => { closeThread(); go(jump); } : {
+    j: () => move(1), k: () => move(-1), ArrowDown: !open && (() => move(1)), ArrowUp: !open && (() => move(-1)),
+    o: () => threads[cursor] && openThread(threads[cursor]),
+    Enter: () => threads[cursor] && openThread(threads[cursor]),
+    u: () => { closeThread(); drawList(); }, Escape: () => { closeThread(); drawList(); },
+    x: () => threads[cursor] && toggle(threads[cursor].id),
+    e: () => act("archive"), "#": () => view !== "trash" && act("trash"), Delete: () => view !== "trash" && act("trash"),
+    s: () => act(at.every((t) => t.starred) ? "unstar" : "star"),
+    I: () => act("mark_read"), U: () => act("mark_unread"),
+    z: () => { if (lastUndo) { lastUndo.close(); lastUndo.run(); } },
+    c: () => compose(), r: last && (() => compose("reply", last)), a: last && (() => compose("reply_all", last)), f: last && (() => compose("forward", last)),
+    "/": () => $("search").select(), g: () => { afterG = Date.now(); }, "?": showHelp,
+  }[e.key];
+  if (!run) return;
+  e.preventDefault();
+  run();
+}
+
+// ---------- Start ----------
+
+$("choose-client").addEventListener("click", async () => {
+  try {
+    await invoke("choose_client_file");
+    showWelcome(await invoke("status"));
+  } catch (e) { showWelcome(await invoke("status"), errorText(e)); }
+});
+$("sign-in").addEventListener("click", () => {
+  $("sign-in").disabled = true;
+  $("cancel-sign-in").hidden = false;
+  $("welcome-error").hidden = true;
+  enter("sign_in");
+});
+$("cancel-sign-in").addEventListener("click", () => invoke("cancel_sign_in"));
+$("open-sample").addEventListener("click", () => enter("open_sample"));
+$("sign-out").addEventListener("click", async () => {
+  try {
+    const warning = await invoke("sign_out");
+    showWelcome(await invoke("status"), warning);
+  } catch (e) { failed(e); }
+});
+$("compose-button").addEventListener("click", () => compose());
+$("search-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  closeThread();
+  go(view, $("search").value.trim());
+  $("search").blur();
+});
+// The clear button in the search box.
+$("search").addEventListener("search", () => { if (!$("search").value && search) go(view); });
+$("refresh").addEventListener("click", () => refresh());
+$("more").addEventListener("click", () => load(true));
+document.addEventListener("keydown", keys);
+document.addEventListener("dragover", (e) => e.preventDefault());
+document.addEventListener("drop", (e) => e.preventDefault());
+setUpCompose({ afterSend: () => refresh(true) });
+setInterval(() => refresh(true), REFRESH_SECONDS * 1000);
+enter("start");
