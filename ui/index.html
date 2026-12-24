@@ -68,11 +68,11 @@
     <header>
       <strong id="compose-title">New message</strong>
       <button type="button" id="park" title="Set aside" aria-label="Set aside">–</button>
-      <button type="button" id="close-compose" title="Discard" aria-label="Discard">×</button>
+      <button type="button" id="close-compose" title="Save to Drafts and close" aria-label="Save to Drafts and close">×</button>
     </header>
     <div class="fields">
       <label id="from-row"><span>From</span><select id="from"></select></label>
-      <label><span>To</span><input id="to" autocomplete="off" spellcheck="false"></label>
+      <label><span>To</span><input id="to" autocomplete="off" spellcheck="false"><button type="button" id="add-cc" class="link">Cc/Bcc</button></label>
       <label class="cc"><span>Cc</span><input id="cc" autocomplete="off" spellcheck="false"></label>
       <label class="cc"><span>Bcc</span><input id="bcc" autocomplete="off" spellcheck="false"></label>
       <label><span>Subject</span><input id="subject" autocomplete="off"></label>
@@ -87,21 +87,18 @@
       <ul id="compose-files" class="files"></ul>
     </div>
     <p id="compose-error" class="error" role="alert" hidden></p>
+    <div id="format-bar" role="toolbar" aria-label="Formatting"></div>
     <footer>
       <button id="send" class="primary" title="Send (Ctrl+Enter)">Send</button>
-      <button type="button" id="attach">Attach files</button>
-      <span class="tools">
-        <button type="button" data-format="bold" title="Bold" aria-label="Bold"><b>B</b></button>
-        <button type="button" data-format="italic" title="Italic" aria-label="Italic"><i>I</i></button>
-        <button type="button" data-format="underline" title="Underline" aria-label="Underline"><u>U</u></button>
-        <button type="button" data-format="insertUnorderedList" title="List" aria-label="List">•≡</button>
-      </span>
-      <button type="button" id="add-cc" class="link">Cc/Bcc</button>
+      <span id="compose-tools"></span>
+      <span id="save-state" class="quiet" role="status"></span>
+      <button type="button" id="discard" class="tool" title="Discard draft" aria-label="Discard draft"></button>
     </footer>
   </form>
 
   <div id="toasts" role="status"></div>
   <dialog id="help"></dialog>
+  <dialog id="viewer" aria-label="Photo"></dialog>
   <dialog id="color-menu" aria-labelledby="color-title"></dialog>
   <dialog id="label-menu" aria-labelledby="label-title"></dialog>
 </body>

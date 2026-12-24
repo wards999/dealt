@@ -28,9 +28,47 @@ pub fn safe_name(name: &str) -> String {
     name
 }
 
+/// Kinds of file that can be handed straight to their program: documents,
+/// pictures and media, nothing that runs or carries macros or scripts.
+pub fn can_open(name: &str) -> bool {
+    const SAFE: [&str; 27] = [
+        "pdf", "txt", "csv", "md", "docx", "xlsx", "pptx", "odt", "ods", "odp", "png", "jpg", "jpeg", "gif", "webp",
+        "bmp", "tif", "tiff", "heic", "mp3", "m4a", "wav", "ogg", "mp4", "m4v", "mov", "webm",
+    ];
+    name.rsplit_once('.').is_some_and(|(_, e)| SAFE.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// The name itself, or `name (1).ext` and so on while `taken` says it is in use.
+pub fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s, format!(".{e}")),
+        _ => (name, String::new()),
+    };
+    std::iter::once(name.to_string())
+        .chain((1..).map(|n| format!("{stem} ({n}){extension}")))
+        .find(|n| !taken(n))
+        .expect("the numbers do not run out")
+}
+
 #[cfg(test)]
 mod tests {
-    use super::safe_name;
+    use super::*;
+
+    #[test]
+    fn only_harmless_kinds_are_opened() {
+        assert!(can_open("a.PDF") && can_open("photo.final.jpeg"));
+        for bad in ["a.exe", "a.pdf.exe", "a.docm", "a.html", "a.svg", "a.js", "a.lnk", "pdf", "a.doc", "a.url", "a."] {
+            assert!(!can_open(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn names_are_numbered_instead_of_overwritten() {
+        assert_eq!(free_name("a.b.txt", |_| false), "a.b.txt");
+        assert_eq!(free_name("a.b.txt", |n| n != "a.b (2).txt"), "a.b (2).txt");
+        assert_eq!(free_name("notes", |n| n == "notes"), "notes (1)");
+    }
+
 
     #[test]
     fn names_cannot_leave_the_chosen_folder_or_mislead() {

@@ -9,11 +9,13 @@ use mailcore::html::is_external_link;
 use state::{App, IMAGE_BASE};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 fn main() {
+    commands::remove_opened_files();
     let app = Arc::new(App::new().expect("the network library starts"));
     let pictures = app.clone();
 
@@ -47,6 +49,14 @@ fn main() {
             commands::set_writing,
             commands::send,
             commands::undo_send,
+            commands::attachment_picture,
+            commands::save_all,
+            commands::open_attachment,
+            commands::add_file,
+            commands::save_draft,
+            commands::delete_draft,
+            commands::open_draft,
+            commands::finish_closing,
             commands::load_layout,
             commands::save_layout,
         ])
@@ -58,6 +68,8 @@ fn main() {
                 .min_inner_size(720.0, 480.0)
                 // Keeps the page's cache and storage in memory only.
                 .incognito(true)
+                // The page handles files dropped on it, and never sees their paths.
+                .disable_drag_drop_handler()
                 .on_navigation(is_own_page)
                 // Links in mail ask for a new window; the system browser gets them.
                 .on_new_window(move |url, _| {
@@ -84,7 +96,11 @@ fn main() {
         }
     });
 
-    builder.run(tauri::generate_context!()).expect("the app starts");
+    builder.build(tauri::generate_context!()).expect("the app starts").run(|_, event| {
+        if let tauri::RunEvent::Exit = event {
+            commands::remove_opened_files();
+        }
+    });
 }
 
 fn is_own_page(url: &Url) -> bool {
@@ -113,17 +129,38 @@ fn may_close(handle: &AppHandle) -> bool {
     app.outbox.is_idle() && !app.writing.load(Ordering::SeqCst)
 }
 
-/// Closes the app without losing a message: asks about one being written, and
-/// sends the ones still held for undo.
+/// How long the page gets to store what is being written before asking.
+const CLOSING_LIMIT: Duration = Duration::from_secs(10);
+
+/// Closes the app without losing a message: has the page store one being
+/// written, and sends the ones still held for undo.
 fn close(handle: &AppHandle) {
-    let app = handle.state::<Arc<App>>();
+    let app = handle.state::<Arc<App>>().inner().clone();
     if !app.writing.load(Ordering::SeqCst) {
+        return finish(handle);
+    }
+    let attempt = app.close_attempt.fetch_add(1, Ordering::SeqCst) + 1;
+    let _ = handle.emit("save-drafts", ());
+    let handle = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(CLOSING_LIMIT).await;
+        if app.close_attempt.load(Ordering::SeqCst) == attempt {
+            finish_closing(&handle, false);
+        }
+    });
+}
+
+/// Leaves when everything is stored, and otherwise asks first.
+fn finish_closing(handle: &AppHandle, saved: bool) {
+    // Answers the reminder above as well.
+    handle.state::<Arc<App>>().close_attempt.fetch_add(1, Ordering::SeqCst);
+    if saved {
         return finish(handle);
     }
     let handle = handle.clone();
     let mut dialog = handle
         .dialog()
-        .message("The message you are writing has not been sent and will be lost.")
+        .message("The message you are writing could not be saved to Drafts and will be lost.")
         .title("Close the app?")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom("Discard and close".into(), "Keep writing".into()));

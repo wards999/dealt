@@ -1,4 +1,7 @@
-import { $, h, invoke, listen, toast, errorText, fileSize, mailFrame } from "./util.js";
+import { $, h, invoke, listen, toast, errorText, fileSize, mailFrame, icon } from "./util.js";
+import { setUpEditor, insertPhoto, syncToolbar, closePopover } from "./editor.js";
+
+const LIMIT = 25 * 1024 * 1024;
 
 // One message is open at a time; others wait in the sidebar.
 let current = null;
@@ -6,17 +9,19 @@ const parked = [];
 let account = null;
 const outgoing = new Map(); // held or being sent, by outbox number
 const early = new Map(); // results that arrived before send() returned
-let afterSend = () => {};
+let options = {};
 
 const isEmpty = (d) =>
-  !d.files.length && !d.touched && !d.html.replace(/<[^>]*>|&nbsp;|\s/g, "") && (d.mode !== "new" || !(d.to + d.subject + d.cc + d.bcc).trim());
+  !d.files.length && !/<img/i.test(d.html) && !d.html.replace(/<[^>]*>|&nbsp;|\s/g, "") && (d.mode !== "new" || !(d.to + d.subject + d.cc + d.bcc).trim());
+/** Typed here, but not in Gmail's Drafts yet. */
+const unsaved = (d) => d.version !== d.saved && !(isEmpty(d) && !d.draft_id);
 
 function tellApp() {
-  const writing = Boolean(current && !isEmpty(save())) || parked.length > 0;
-  invoke("set_writing", { writing });
+  if (current) save();
+  invoke("set_writing", { writing: [current, ...parked].some((d) => d && unsaved(d)) });
 }
 
-/** Copies the form into the open draft. */
+/** Copies the form into the open message. */
 function save() {
   for (const f of ["from", "to", "cc", "bcc", "subject"]) current[f] = $(f).value;
   current.html = $("editor").innerHTML;
@@ -24,29 +29,158 @@ function save() {
   return current;
 }
 
+/** What the app needs to build the message. */
+function parcel(d) {
+  const { mode, source_id, from, to, cc, bcc, subject, html, quote } = d;
+  return {
+    draft: { mode, source_id, from, to, cc, bcc, subject, html, quote, source_parts: d.source_files.map((f) => f.part_id) },
+    files: d.files.map((f) => f.id),
+    photos: d.photos.filter((p) => html.includes(p.url)).map((p) => p.id),
+    draftId: d.draft_id ?? null,
+  };
+}
+
+const release = (d) => invoke("drop_files", { ids: [...d.files, ...d.photos].map((f) => f.id) });
+
+// ---------- Saving to Gmail's Drafts ----------
+
+function changed() {
+  if (!current) return;
+  current.version++;
+  schedule(current);
+  tellApp();
+}
+
+function schedule(d) {
+  clearTimeout(d.timer);
+  if (d.stopped) return;
+  // Every save carries the whole message, so large files make it wait longer.
+  const megabytes = totalSize(d) / 1024 / 1024;
+  d.timer = setTimeout(() => store(d).catch(() => {}), 1500 + Math.min(megabytes, 25) * 1000);
+}
+
+/** Saves until nothing is left to save. One save per message at a time. */
+async function store(d) {
+  clearTimeout(d.timer);
+  while (!d.stopped) {
+    if (d.storing) { await d.storing; continue; }
+    if (d === current) save();
+    if (!unsaved(d)) break;
+    const version = d.version;
+    showState(d, "Saving…");
+    d.storing = invoke("save_draft", parcel(d));
+    try {
+      const saved = await d.storing;
+      d.draft_id = saved.id;
+      d.message_ids.push(saved.message_id);
+      d.saved = version;
+      showState(d, "Saved to Drafts");
+      options.afterSave?.();
+    } catch (e) {
+      showState(d, `Not saved: ${errorText(e)}`, true);
+      d.timer = setTimeout(() => store(d).catch(() => {}), 20000);
+      throw e;
+    } finally {
+      d.storing = null;
+      tellApp();
+    }
+  }
+}
+
+function showState(d, text, bad = false) {
+  d.state = [text, bad];
+  if (d !== current) return;
+  $("save-state").textContent = text;
+  $("save-state").title = text;
+  $("save-state").classList.toggle("error", bad);
+}
+
+/** Stores everything that is open. False if something could not be stored. */
+export async function flushDrafts() {
+  const results = await Promise.allSettled([current, ...parked].filter(Boolean).map(store));
+  return results.every((r) => r.status === "fulfilled");
+}
+
+// ---------- Files and photos ----------
+
+function totalSize(d) {
+  return [...d.files, ...d.source_files, ...d.photos.filter((p) => d.html.includes(p.url))].reduce((n, f) => n + f.size, 0);
+}
+
 function showFiles() {
-  const chip = (name, size, remove) => h("li", {}, h("span", { class: "name", title: name }, name),
-    h("span", { class: "quiet" }, fileSize(size)),
-    h("button", { type: "button", class: "link", "aria-label": `Remove ${name}`, onclick: remove }, "Remove"));
+  const chip = (name, size, url, remove) => h("li", {}, url ? h("img", { class: "thumb", src: url, alt: "" }) : null,
+    h("span", { class: "name", title: name }, name), h("span", { class: "quiet" }, fileSize(size)),
+    h("button", { type: "button", class: "plain", title: "Remove", "aria-label": `Remove ${name}`, onclick: remove }, "×"));
+  const total = totalSize(save());
   $("compose-files").replaceChildren(
-    ...current.source_files.map((f) => chip(f.filename, f.size, () => {
+    ...current.source_files.map((f) => chip(f.filename, f.size, null, () => {
       current.source_files = current.source_files.filter((x) => x !== f);
       showFiles();
+      changed();
     })),
-    ...current.files.map((f) => chip(f.name, f.size, () => {
+    ...current.files.map((f) => chip(f.name, f.size, f.url, () => {
       current.files = current.files.filter((x) => x !== f);
       invoke("drop_files", { ids: [f.id] });
       showFiles();
-    })));
+      changed();
+    })),
+    ...(total > LIMIT ? [h("li", { class: "error" }, `${fileSize(total)} in all. Gmail's limit is 25 MB.`)] : []));
 }
+
+/** `inText` puts pictures in the message itself instead of beside it. */
+function take(d, added, inText) {
+  for (const f of added) {
+    if (inText && f.url && d === current) {
+      d.photos.push(f);
+      insertPhoto(f, changed);
+    } else d.files.push(f);
+  }
+  if (d === current) {
+    showFiles();
+    changed();
+  } else {
+    d.version++;
+    schedule(d);
+  }
+}
+
+async function pick(photos) {
+  const d = current;
+  try {
+    take(d, await invoke("attach_files", { photos }), photos);
+  } catch (e) { showError(errorText(e)); }
+}
+
+/** Files that were dropped or pasted. */
+async function add(files, inText) {
+  const d = current;
+  d.adding++;
+  showError();
+  for (const f of files) {
+    try {
+      if (f.size > LIMIT) throw { message: `“${f.name}” is over Gmail's limit of 25 MB` };
+      const bytes = await f.arrayBuffer().catch(() => { throw { message: `“${f.name}” could not be read. Folders cannot be attached.` }; });
+      take(d, [await invoke("add_file", new Uint8Array(bytes), { headers: { "x-name": encodeURIComponent(f.name) } })], inText && f.type.startsWith("image/"));
+    } catch (e) {
+      if (d === current) showError(errorText(e));
+      else toast(errorText(e));
+    }
+  }
+  d.adding--;
+}
+
+// ---------- Opening and closing ----------
 
 function showParked() {
   $("parked").replaceChildren(...parked.map((d) =>
-    h("button", { type: "button", title: "Continue writing", onclick: () => {
-      parked.splice(parked.indexOf(d), 1);
-      show(d);
-    } }, `Draft: ${d.subject || "(no subject)"}`)));
+    h("button", { type: "button", title: "Continue writing", onclick: () => reopen(d) }, `Draft: ${d.subject || "(no subject)"}`)));
   tellApp();
+}
+
+function reopen(d) {
+  if (d === current) return $("editor").focus();
+  if (parked.includes(d)) parked.splice(parked.indexOf(d), 1);
+  show(d);
 }
 
 function showError(text) {
@@ -57,33 +191,39 @@ function showError(text) {
 function show(d, error) {
   if (current) park();
   current = d;
+  d.stopped = false;
   $("from").replaceChildren(...account.send_as.map((a) =>
     h("option", { value: a.email }, a.name ? `${a.name} <${a.email}>` : a.email)));
   $("from-row").hidden = account.send_as.length < 2;
   for (const f of ["from", "to", "cc", "bcc", "subject"]) $(f).value = d[f];
-  $("editor").innerHTML = d.html; // only ever what this editor produced
+  $("editor").innerHTML = d.html; // only what this editor produced, or the app cleaned for it
   $("quote").checked = d.quote;
-  $("quote-row").hidden = d.mode === "new";
+  $("quote-row").hidden = !d.has_quote;
   $("quote-frame").replaceChildren();
   $("show-quote").hidden = false;
-  $("compose-title").textContent = { new: "New message", reply: "Reply", reply_all: "Reply to all", forward: "Forward" }[d.mode];
+  $("compose-title").textContent = { new: "New message", reply: "Reply", reply_all: "Reply to all", forward: "Forward", draft: "Draft" }[d.mode];
   const showCc = Boolean(d.cc || d.bcc);
   for (const el of document.querySelectorAll(".cc")) el.hidden = !showCc;
   $("add-cc").hidden = showCc;
+  $("signature").hidden = !Object.keys(account.signatures).length;
   $("send").disabled = false;
   showError(error);
+  showState(d, ...(d.state ?? [""]));
   showFiles();
   $("compose").hidden = false;
   showParked();
+  if (unsaved(d)) schedule(d);
   if (!d.to) $("to").focus();
   else {
     $("editor").focus();
     getSelection().collapse($("editor"), 0);
   }
+  syncToolbar();
 }
 
 function hide() {
   current = null;
+  closePopover();
   $("compose").hidden = true;
   $("quote-frame").replaceChildren();
 }
@@ -91,18 +231,51 @@ function hide() {
 function park() {
   const d = save();
   hide();
-  if (!isEmpty(d)) parked.push(d);
+  if (d.version !== 0 && !isEmpty(d) || d.draft_id) parked.push(d);
   showParked();
+}
+
+/** Closes the box. The message stays in Drafts. */
+async function putAway() {
+  const d = save();
+  hide();
+  if (!unsaved(d)) {
+    release(d);
+    return showParked();
+  }
+  // Kept at hand until Gmail has it.
+  parked.push(d);
+  showParked();
+  try {
+    await store(d);
+  } catch (e) {
+    return toast(`Not saved to Drafts yet. ${errorText(e)}`);
+  }
+  if (!parked.includes(d)) return; // opened again meanwhile
+  parked.splice(parked.indexOf(d), 1);
+  release(d);
+  showParked();
+  toast("Saved to Drafts");
 }
 
 function discard() {
   const d = save();
   hide();
+  d.stopped = true;
+  clearTimeout(d.timer);
   showParked();
-  if (isEmpty(d)) return;
-  const drop = setTimeout(() => invoke("drop_files", { ids: d.files.map((f) => f.id) }), 8000);
-  toast("Message discarded", { seconds: 7, actions: { Undo: () => { clearTimeout(drop); show(d); } } });
+  if (isEmpty(d) && !d.draft_id) return release(d);
+  const drop = setTimeout(async () => {
+    await d.storing?.catch(() => {});
+    release(d);
+    if (d.draft_id) await invoke("delete_draft", { draftId: d.draft_id }).catch((e) => toast(`The draft is still in Gmail. ${errorText(e)}`));
+    options.afterSave?.();
+  }, 8000);
+  toast("Draft discarded", { seconds: 7, actions: { Undo: () => { clearTimeout(drop); show(d); } } });
 }
+
+const blank = { bcc: "", html: "", files: [], photos: [], source_files: [], message_ids: [], version: 0, saved: 0, adding: 0 };
+const fresh = (d) => ({ ...blank, files: [], photos: [], source_files: [], message_ids: [], ...d });
 
 export async function compose(mode = "new", source = null, preset = {}) {
   let start;
@@ -112,11 +285,28 @@ export async function compose(mode = "new", source = null, preset = {}) {
     toast(errorText(e));
     return;
   }
-  show({
-    mode, source_id: source?.id ?? null, bcc: "", html: "", quote: mode !== "new", files: [],
+  show(fresh({
+    mode, source_id: source?.id ?? null, quote: mode !== "new", has_quote: mode !== "new",
     source_files: mode === "forward" ? source.attachments.filter((a) => !a.inline) : [],
     ...start, ...preset,
-  });
+  }));
+}
+
+/** Continues a draft that is in Gmail, by the ID of its message. */
+export async function editDraft(id) {
+  const known = [current, ...parked].find((d) => d?.message_ids.includes(id));
+  if (known) return reopen(known);
+  let d;
+  try {
+    d = await invoke("open_draft", { messageId: id });
+  } catch (e) {
+    toast(errorText(e));
+    return;
+  }
+  const { saved, loses_formatting, ...rest } = d;
+  show(fresh({ ...rest, mode: "draft", source_id: id, from: d.from ?? account.send_as[0].email, quote: d.has_quote,
+    draft_id: saved.id, message_ids: [saved.message_id] }),
+  loses_formatting ? "This draft has formatting this app cannot edit. If you change it here, some of that will be lost." : undefined);
 }
 
 /** A mailto: link from a message. */
@@ -127,22 +317,27 @@ function mailto(link) {
   try { to = decodeURIComponent(to); } catch { /* keep it as written */ }
   const body = h("div");
   get("body").split(/\r?\n/).forEach((line, i) => body.append(...(i ? [h("br")] : []), line));
-  compose("new", null, { to: [to, get("to")].filter(Boolean).join(", "), cc: get("cc"), subject: get("subject"), html: body.innerHTML, touched: Boolean(to) });
+  compose("new", null, { to: [to, get("to")].filter(Boolean).join(", "), cc: get("cc"), subject: get("subject"), html: body.innerHTML, version: 1 });
 }
+
+// ---------- Sending ----------
 
 async function send() {
   if (!current || $("send").disabled) return;
   const d = save();
+  if (d.adding) return showError("Files are still being added. Try again in a moment.");
   $("send").disabled = true;
   showError();
+  // A save that ends after the message has gone would leave a stray draft.
+  d.stopped = true;
+  clearTimeout(d.timer);
+  await d.storing?.catch(() => {});
   let held;
   try {
-    const { files, source_files, touched, ...draft } = d;
-    held = await invoke("send", {
-      draft: { ...draft, source_parts: source_files.map((f) => f.part_id) },
-      files: files.map((f) => f.id),
-    });
+    held = await invoke("send", parcel(d));
   } catch (e) {
+    d.stopped = false;
+    if (unsaved(d)) schedule(d);
     if (current === d) showError(errorText(e));
     else toast(errorText(e));
     $("send").disabled = false;
@@ -171,39 +366,77 @@ function finished(result) {
     const text = errorText(result.error);
     toast(`Not sent. ${text}`, { seconds: 0, actions: { "Open message": () => show(sent.draft, text) } });
   } else {
-    invoke("drop_files", { ids: sent.draft.files.map((f) => f.id) });
+    release(sent.draft);
     toast("Message sent");
   }
-  afterSend();
+  options.afterSend?.();
 }
 
 function keys(e) {
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); }
-  else if (e.key === "Escape") { e.preventDefault(); park(); }
+  else if (e.key === "Escape") {
+    e.preventDefault();
+    if (!closePopover()) park();
+  }
 }
 
-export function setUpCompose(options) {
-  afterSend = options.afterSend;
+// ---------- Set-up ----------
+
+const hasFiles = (e) => e.dataTransfer?.types.includes("Files");
+
+function setUpDropping() {
+  let inside = false; // something dragged within the editor
+  let off;
+  $("editor").addEventListener("dragstart", () => { inside = true; });
+  $("editor").addEventListener("dragend", () => { inside = false; });
+  document.addEventListener("dragover", (e) => {
+    if (inside && $("editor").contains(e.target)) return;
+    e.preventDefault();
+    if (!account || !hasFiles(e) || inside) return;
+    document.body.classList.add("dropping");
+    clearTimeout(off);
+    off = setTimeout(() => document.body.classList.remove("dropping"), 200);
+  });
+  document.addEventListener("drop", async (e) => {
+    if (inside && $("editor").contains(e.target)) return setTimeout(changed);
+    e.preventDefault();
+    document.body.classList.remove("dropping");
+    if (!account || inside) return;
+    const files = [...(e.dataTransfer?.files ?? [])];
+    const inText = $("editor").contains(e.target);
+    if (inText) {
+      const at = document.caretRangeFromPoint?.(e.clientX, e.clientY);
+      if (at && $("editor").contains(at.startContainer)) {
+        $("editor").focus();
+        getSelection().setBaseAndExtent(at.startContainer, at.startOffset, at.startContainer, at.startOffset);
+      }
+    }
+    if (files.length) {
+      if (!current) await compose();
+      if (current) add(files, inText);
+    } else if (inText) {
+      const text = e.dataTransfer?.getData("text/plain");
+      if (text) document.execCommand("insertText", false, text);
+    }
+  });
+}
+
+export function setUpCompose(given) {
+  options = given;
   listen("send-result", ({ payload }) => finished(payload));
   listen("mailto", ({ payload }) => account && mailto(payload));
+  listen("save-drafts", async () => invoke("finish_closing", { saved: await flushDrafts() }));
 
   $("compose").addEventListener("submit", (e) => { e.preventDefault(); send(); });
-  $("close-compose").addEventListener("click", discard);
+  $("close-compose").addEventListener("click", putAway);
+  $("discard").addEventListener("click", discard);
+  $("discard").append(icon("trash"));
   $("park").addEventListener("click", park);
-  $("compose").addEventListener("input", tellApp);
+  $("compose").addEventListener("input", (e) => { if (!e.target.closest(".popover, #format-bar")) changed(); });
   $("add-cc").addEventListener("click", () => {
     for (const el of document.querySelectorAll(".cc")) el.hidden = false;
     $("add-cc").hidden = true;
     $("cc").focus();
-  });
-  $("attach").addEventListener("click", async () => {
-    const d = current;
-    try {
-      const files = await invoke("attach_files");
-      d.files.push(...files);
-      if (current === d) showFiles();
-      tellApp();
-    } catch (e) { showError(errorText(e)); }
   });
   $("show-quote").addEventListener("click", async () => {
     const d = current;
@@ -213,24 +446,23 @@ export function setUpCompose(options) {
     $("quote-frame").replaceChildren(h("div", { class: "mail" }, mailFrame(body.document, { onKey: keys })));
     $("editor").focus(); // the button that had the focus is gone
   });
-  for (const b of document.querySelectorAll("[data-format]")) {
-    b.addEventListener("mousedown", (e) => e.preventDefault()); // keep the selection
-    b.addEventListener("click", () => { $("editor").focus(); document.execCommand(b.dataset.format); });
-  }
-  // Pasted and dropped content comes in as text, so no foreign HTML enters this page.
-  const insert = (e, data) => {
+  setUpEditor({ changed, attach: () => pick(false), photo: () => pick(true), signature: () => account.signatures[$("from").value] ?? Object.values(account.signatures)[0] });
+  // Pasted text comes in as plain text, so no foreign HTML enters this page.
+  $("editor").addEventListener("paste", (e) => {
     e.preventDefault();
-    const text = data?.getData("text/plain");
+    const text = e.clipboardData?.getData("text/plain");
+    const files = [...(e.clipboardData?.files ?? [])];
     if (text) document.execCommand("insertText", false, text);
-  };
-  $("editor").addEventListener("paste", (e) => insert(e, e.clipboardData));
-  $("editor").addEventListener("drop", (e) => insert(e, e.dataTransfer));
+    else if (files.length) add(files, true);
+  });
+  setUpDropping();
   $("compose").addEventListener("keydown", keys);
 }
 
 export function setComposeAccount(a) {
   account = a;
   if (a) return;
+  for (const d of [current, ...parked]) if (d) { d.stopped = true; clearTimeout(d.timer); }
   if (current) hide();
   parked.length = 0;
   showParked();

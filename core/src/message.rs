@@ -92,10 +92,13 @@ pub struct ThreadSummary {
     pub date_ms: i64,
     pub senders: Vec<Sender>,
     pub recipients: Vec<String>,
+    /// Without drafts, unless there is nothing else.
     pub message_count: usize,
     pub unread: bool,
     pub starred: bool,
     pub in_inbox: bool,
+    /// Nothing here has been sent or received yet.
+    pub only_draft: bool,
     /// IDs of every label on any of the messages.
     pub labels: Vec<String>,
     /// The message a star or "mark unread" applies to.
@@ -368,8 +371,9 @@ pub fn parse_summary(v: &Value, in_trash: bool) -> Option<ThreadSummary> {
     let last = sent.last().copied().unwrap_or(messages.last()?);
     let has = |label: &str| messages.iter().any(|m| labels(m).iter().any(|l| l == label));
 
+    let shown: Vec<&Value> = if sent.is_empty() { messages.clone() } else { sent.iter().map(|m| **m).collect() };
     let mut senders: Vec<Sender> = Vec::new();
-    for m in &messages {
+    for m in &shown {
         let from = addresses(&m["payload"], "From").into_iter().next();
         let from = from.unwrap_or_else(|| Address::new("", "(unknown sender)"));
         let unread = labels(m).iter().any(|l| l == "UNREAD");
@@ -395,7 +399,8 @@ pub fn parse_summary(v: &Value, in_trash: bool) -> Option<ThreadSummary> {
             .iter()
             .map(|a| a.display_name().to_string())
             .collect(),
-        message_count: messages.len(),
+        message_count: shown.len(),
+        only_draft: sent.is_empty(),
         unread: has("UNREAD"),
         starred: has("STARRED"),
         in_inbox: has("INBOX"),
@@ -477,5 +482,12 @@ mod tests {
         assert_eq!((s.message_count, s.senders.len(), s.unread, s.starred), (2, 1, true, false));
         assert_eq!((s.snippet.as_str(), s.last_message_id.as_str()), ("it's", "2"));
         assert_eq!(parse_summary(&v, true).unwrap().message_count, 3);
+
+        let v = json!({"id": "t", "messages": [msg("1", "Ann <ann@x.com>", json!(["INBOX"])), msg("2", "me@x.com", json!(["DRAFT"]))]});
+        let s = parse_summary(&v, false).unwrap();
+        assert_eq!((s.message_count, s.senders.len(), s.only_draft, s.last_message_id.as_str()), (1, 1, false, "1"));
+        let v = json!({"id": "t", "messages": [msg("2", "me@x.com", json!(["DRAFT"]))]});
+        let s = parse_summary(&v, false).unwrap();
+        assert_eq!((s.message_count, s.only_draft, s.last_message_id.as_str()), (1, true, "2"));
     }
 }

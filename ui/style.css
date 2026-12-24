@@ -107,7 +107,7 @@ ul { list-style: none; margin: 0; padding: 0; }
 .files .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reply-row { display: flex; gap: 6px; margin-top: 12px; }
 
-#compose { position: fixed; right: 20px; bottom: 0; z-index: 5; width: min(600px, calc(100vw - 40px)); height: min(620px, calc(100vh - 40px)); display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-bottom: 0; border-radius: 10px 10px 0 0; box-shadow: 0 6px 30px #0005; }
+#compose { position: fixed; right: 20px; bottom: 0; z-index: 5; width: min(690px, calc(100vw - 40px)); height: min(660px, calc(100vh - 40px)); display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-bottom: 0; border-radius: 10px 10px 0 0; box-shadow: 0 6px 30px #0005; }
 #compose header { display: flex; gap: 4px; align-items: center; padding: 8px 8px 8px 14px; background: var(--active); border-radius: 10px 10px 0 0; }
 #compose header strong { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #compose header button { border: 0; background: none; padding: 2px 9px; }
@@ -121,9 +121,41 @@ ul { list-style: none; margin: 0; padding: 0; }
 #quote-frame { margin-top: 8px; }
 #compose > .error { margin: 0; padding: 6px 14px; }
 #compose footer { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
-#compose .tools { display: flex; }
-#compose .tools button { border: 0; background: none; padding: 4px 8px; }
-#add-cc { margin-left: auto; }
+.tool { border: 0; background: none; padding: 6px; line-height: 0; color: var(--quiet); }
+.tool:hover, .tool[aria-expanded=true] { background: var(--hover); color: var(--text); }
+.tool[aria-pressed=true] { background: var(--active); color: var(--text); }
+.tool svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; }
+#format-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 1px; padding: 4px 10px; border-top: 1px solid var(--line); }
+#format-bar select { border: 0; background: none; padding: 4px 2px; border-radius: 6px; }
+#format-bar select:hover { background: var(--hover); }
+#format-bar option { background: var(--panel); }
+.gap { width: 1px; height: 16px; background: var(--line); margin: 0 5px; }
+#compose-tools { display: flex; }
+#save-state { flex: 1; min-width: 0; text-align: right; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; }
+.popover { position: absolute; z-index: 1; max-width: calc(100% - 16px); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; box-shadow: 0 4px 18px #0004; }
+.colors { display: grid; grid-template-columns: repeat(4, 24px); gap: 5px; grid-auto-flow: row; }
+.colors button { height: 24px; padding: 0; }
+.colors + button { margin-top: 8px; }
+.emoji { display: grid; grid-template-columns: repeat(10, 32px); }
+.emoji button { border: 0; background: none; padding: 4px 0; font-size: 18px; }
+.emoji button:hover { background: var(--hover); }
+.link-row { display: flex; gap: 6px; }
+.link-row input { width: 260px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+#editor img { max-width: 100%; vertical-align: bottom; }
+.plain { border: 0; background: none; padding: 0 4px; }
+.thumb { flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 4px; object-fit: cover; overflow: hidden; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb svg { width: 20px; fill: none; stroke: var(--quiet); }
+.files .all { border-color: transparent; }
+.dropping #compose, .dropping:has(#compose[hidden]) #app { outline: 3px dashed var(--accent); outline-offset: -3px; }
+.dropping iframe { pointer-events: none; }
+.draft { color: var(--error); font-weight: 400; }
+#viewer { width: 94vw; height: 94vh; max-width: none; max-height: none; padding: 0; overflow: hidden; }
+#viewer[open] { display: flex; flex-direction: column; }
+#viewer header { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+#viewer .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#viewer .stage { flex: 1; min-height: 0; display: grid; place-items: center; padding: 12px; background: var(--bg); }
+#viewer img { max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; }
 
 /* Mostly beside its column, to leave the scrollbar free. */
 .divider { position: absolute; z-index: 2; top: 0; bottom: 0; right: -7px; width: 9px; cursor: col-resize; touch-action: none; outline: none; }

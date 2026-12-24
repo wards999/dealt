@@ -1,7 +1,7 @@
 //! What the app can do with a mailbox.
 
 use crate::address::Address;
-use crate::compose::{self, Draft, File, Identity, InlineFile, Mode, Outgoing, Template};
+use crate::compose::{self, Draft, EditorImage, File, Identity, InlineFile, Mode, Outgoing, Parts, Stage, Template};
 use crate::html;
 use crate::message::{self, Attachment, Message, Thread, ThreadSummary, B64};
 use crate::transport::{Payload, Request, Transport};
@@ -18,6 +18,8 @@ const PAGE_SIZE: usize = 25;
 const PARALLEL: usize = 8;
 const KEEP_SUMMARIES: usize = 2000;
 const KEEP_MESSAGES: usize = 300;
+/// Attachments kept for saving a draft or showing a photo again, in bytes.
+const KEEP_FILES: usize = 60 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -26,6 +28,7 @@ pub enum View {
     Starred,
     Sent,
     All,
+    Drafts,
     Spam,
     Trash,
     /// One of the user's own labels, by ID.
@@ -85,6 +88,30 @@ struct Memory {
     summaries: HashMap<(String, bool), (String, Option<ThreadSummary>)>,
     messages: HashMap<String, Arc<Message>>,
     order: VecDeque<String>,
+    files: HashMap<(String, String), Arc<Vec<u8>>>,
+    /// Drafts being continued. Saving replaces the message in Gmail, so this
+    /// is the only copy of what it quotes.
+    drafts: HashMap<String, Arc<Message>>,
+}
+
+/// Where a draft now is. Saving gives its message a new ID every time.
+#[derive(Debug, Clone, Serialize)]
+pub struct SavedDraft {
+    pub id: String,
+    pub message_id: String,
+}
+
+/// A draft from Gmail, taken apart for the compose box.
+pub struct OpenedDraft {
+    pub saved: SavedDraft,
+    pub message: Arc<Message>,
+    /// The part being written. Hostile until it has been through
+    /// [`html::clean_editor`], like any other mail.
+    pub html: String,
+    pub has_quote: bool,
+    pub loses_formatting: bool,
+    pub files: Vec<File>,
+    pub photos: Vec<InlineFile>,
 }
 
 /// Gmail's IDs are plain letters and digits. Checked because they come back
@@ -107,7 +134,7 @@ impl Client {
             .ok_or_else(|| Error::Api("Gmail did not say which account this is".into()))?
             .to_string();
         let settings = get("settings/sendAs").await?;
-        let me = Identity { send_as: send_as(&settings, &email), email };
+        let me = Identity { send_as: send_as(&settings, &email), signatures: signatures(&settings), email };
         Ok(Client { transport, me, memory: Mutex::default() })
     }
 
@@ -130,6 +157,7 @@ impl Client {
             let label = match &view {
                 View::Label(id) => Some(id.as_str()),
                 View::Inbox => Some("INBOX"),
+                View::Drafts => Some("DRAFT"),
                 View::Starred => Some("STARRED"),
                 View::Sent => Some("SENT"),
                 View::Spam => Some("SPAM"),
@@ -239,8 +267,11 @@ impl Client {
     }
 
     pub async fn message(&self, message_id: &str) -> Result<Arc<Message>> {
-        if let Some(m) = self.memory.lock().unwrap().messages.get(message_id) {
-            return Ok(m.clone());
+        {
+            let memory = self.memory.lock().unwrap();
+            if let Some(m) = memory.drafts.get(message_id).or_else(|| memory.messages.get(message_id)) {
+                return Ok(m.clone());
+            }
         }
         let path = format!("messages/{}", id(message_id)?);
         let v = self.get(path, vec![("format", "full".into())]).await?;
@@ -257,12 +288,21 @@ impl Client {
         if let Some(data) = &a.data {
             return Ok((a.clone(), data.clone()));
         }
+        let key = (message_id.to_string(), part_id.to_string());
+        if let Some(data) = self.memory.lock().unwrap().files.get(&key) {
+            return Ok((a.clone(), data.to_vec()));
+        }
         let gmail_id = a.gmail_id.as_deref().unwrap_or("");
         let path = format!("messages/{}/attachments/{}", id(message_id)?, id(gmail_id)?);
         let v = self.get(path, vec![]).await?;
         let data = B64
             .decode(v["data"].as_str().unwrap_or(""))
             .map_err(|_| Error::Api("The attachment arrived damaged".into()))?;
+        let mut memory = self.memory.lock().unwrap();
+        if memory.files.values().map(|f| f.len()).sum::<usize>() + data.len() > KEEP_FILES {
+            memory.files.clear();
+        }
+        memory.files.insert(key, Arc::new(data.clone()));
         Ok((a.clone(), data))
     }
 
@@ -293,10 +333,10 @@ impl Client {
         Ok(compose::template(mode, source.as_deref(), &self.me))
     }
 
-    /// Turns the compose box into a finished message. Nothing is sent yet.
-    pub async fn prepare(&self, draft: &Draft, mut files: Vec<File>) -> Result<Outgoing> {
+    /// Turns the compose box into a message. Nothing is sent or stored yet.
+    pub async fn prepare(&self, draft: &Draft, mut files: Vec<File>, photos: Vec<EditorImage>, stage: Stage) -> Result<Outgoing> {
         let source = match (&draft.source_id, draft.mode) {
-            (Some(s), Mode::Reply | Mode::ReplyAll | Mode::Forward) => Some(self.message(s).await?),
+            (Some(s), Mode::Reply | Mode::ReplyAll | Mode::Forward | Mode::Draft) => Some(self.message(s).await?),
             _ => None,
         };
         let mut inline = Vec::new();
@@ -314,7 +354,83 @@ impl Client {
                 files.push(File { name: a.filename, mime: a.mime, data });
             }
         }
-        compose::build(draft, source.as_deref(), files, inline, &self.me)
+        compose::build(draft, source.as_deref(), Parts { files, quoted: inline, photos }, &self.me, stage)
+    }
+
+    /// Stores the message in Gmail's Drafts, replacing `draft_id` if given.
+    pub async fn save_draft(&self, message: Outgoing, draft_id: Option<&str>) -> Result<SavedDraft> {
+        let metadata = match message.thread_id {
+            Some(t) => json!({"message": {"threadId": t}}),
+            None => json!({"message": {}}),
+        };
+        let store = |path: String| {
+            let payload = Payload::Draft { metadata: metadata.clone(), raw: message.raw.clone() };
+            self.transport.call(Request { path, query: vec![], payload })
+        };
+        let answer = match draft_id {
+            Some(d) => match store(format!("drafts/{}", id(d)?)).await {
+                // Deleted somewhere else, but still being written here.
+                Err(Error::Api(m)) if m.to_ascii_lowercase().contains("not found") => store("drafts".into()).await,
+                other => other,
+            },
+            None => store("drafts".into()).await,
+        };
+        let v = parse(&answer?)?;
+        let text = |v: &Value| v.as_str().map(String::from);
+        match (text(&v["id"]), text(&v["message"]["id"])) {
+            (Some(id), Some(message_id)) => Ok(SavedDraft { id, message_id }),
+            _ => Err(Error::Api("Gmail did not confirm the draft".into())),
+        }
+    }
+
+    pub async fn delete_draft(&self, draft_id: &str) -> Result<()> {
+        let path = format!("drafts/{}", id(draft_id)?);
+        self.transport.call(Request { path, query: vec![], payload: Payload::Delete }).await.map(|_| ())
+    }
+
+    /// Gmail names drafts separately from their messages.
+    async fn find_draft(&self, message_id: &str) -> Result<SavedDraft> {
+        let mut page: Option<String> = None;
+        loop {
+            let mut query = vec![("maxResults", "500".to_string())];
+            query.extend(page.take().map(|p| ("pageToken", p)));
+            let v = self.get("drafts".into(), query).await?;
+            let mut all = v["drafts"].as_array().into_iter().flatten();
+            if let Some(d) = all.find(|d| d["message"]["id"] == message_id) {
+                let id = d["id"].as_str().unwrap_or("").to_string();
+                return Ok(SavedDraft { id, message_id: message_id.into() });
+            }
+            page = v["nextPageToken"].as_str().map(String::from);
+            if page.is_none() {
+                return Err(Error::invalid("This draft has changed or was sent. Refresh to see it as it is now."));
+            }
+        }
+    }
+
+    /// Fetches everything in a draft at once: the first save replaces it.
+    pub async fn open_draft(&self, message_id: &str) -> Result<OpenedDraft> {
+        let saved = self.find_draft(id(message_id)?).await?;
+        let v = self.get(format!("messages/{message_id}"), vec![("format", "full".into())]).await?;
+        let mut m = message::parse_message(&v);
+        let (head, tail) = html::split_quote(&m.html);
+        let (mut files, mut photos) = (Vec::new(), Vec::new());
+        self.remember(m.clone());
+        for a in &mut m.attachments {
+            let (_, data) = self.attachment(message_id, &a.part_id).await?;
+            match &a.content_id {
+                Some(cid) if a.inline => {
+                    if head.contains(&format!("cid:{cid}")) {
+                        photos.push(InlineFile { cid: cid.clone(), mime: a.mime.clone(), data: data.clone() });
+                    }
+                    a.data = Some(data);
+                }
+                _ => files.push(File { name: a.filename.clone(), mime: a.mime.clone(), data }),
+            }
+        }
+        let message = Arc::new(m);
+        self.memory.lock().unwrap().drafts.insert(message_id.into(), message.clone());
+        let loses_formatting = html::loses_formatting(&head);
+        Ok(OpenedDraft { saved, message, html: head, has_quote: tail.is_some(), loses_formatting, files, photos })
     }
 
     pub async fn send(&self, message: Outgoing) -> Result<()> {
@@ -356,6 +472,15 @@ fn label(l: &Value) -> Option<Label> {
         in_sidebar: l["labelListVisibility"] != "labelHide",
         in_list: l["messageListVisibility"] != "hide",
     })
+}
+
+fn signatures(settings: &Value) -> HashMap<String, String> {
+    let all = settings["sendAs"].as_array().into_iter().flatten();
+    all.filter_map(|s| {
+        let html = html::clean_editor(s["signature"].as_str()?, |_| None);
+        (!html::to_text(&html).is_empty()).then(|| Some((s["sendAsEmail"].as_str()?.to_string(), html)))?
+    })
+    .collect()
 }
 
 fn send_as(settings: &Value, email: &str) -> Vec<Address> {
@@ -508,7 +633,7 @@ mod tests {
             mode: Mode::ReplyAll, source_id: Some(last.id.clone()), from: template.from, to: template.to, cc: template.cc,
             bcc: String::new(), subject: template.subject, html: "On my way".into(), quote: true, source_parts: vec![],
         };
-        c.send(c.prepare(&draft, vec![]).await.unwrap()).await.unwrap();
+        c.send(c.prepare(&draft, vec![], vec![], Stage::Sending).await.unwrap()).await.unwrap();
         let after = c.thread(&t.id, false).await.unwrap();
         assert_eq!(after.messages.len(), thread.messages.len() + 1);
         let sent = after.messages.last().unwrap();
@@ -527,13 +652,54 @@ mod tests {
             mode: Mode::Forward, source_id: Some(m.id.clone()), from: c.me.email.clone(), to: "ann@example.com".into(),
             cc: String::new(), bcc: String::new(), subject: "Fwd: invoice".into(), html: String::new(), quote: true, source_parts: parts,
         };
-        let out = c.prepare(&draft, vec![]).await.unwrap();
+        let out = c.prepare(&draft, vec![], vec![], Stage::Sending).await.unwrap();
         let sent = message::parse_message(&json!({"payload": crate::mock::payload_from_raw(&out.raw)}));
         assert_eq!(sent.attachments.len(), m.attachments.len());
         for a in &sent.attachments {
             let (_, original) = c.attachment(&m.id, &m.attachments.iter().find(|o| o.mime == a.mime).unwrap().part_id).await.unwrap();
             assert_eq!(a.data.as_ref(), Some(&original));
         }
+    }
+
+    #[tokio::test]
+    async fn a_draft_is_saved_replaced_reopened_and_deleted() {
+        let c = client().await;
+        let t = find(&c, "has:attachment subject:invoice").await;
+        let last = c.thread(&t.id, false).await.unwrap().messages.pop().unwrap();
+        let mut draft = Draft {
+            mode: Mode::Reply, source_id: Some(last.id.clone()), from: c.me.email.clone(), to: "bill".into(), cc: String::new(),
+            bcc: String::new(), subject: "Re: Your invoice for December".into(), html: "First".into(), quote: true, source_parts: vec![],
+        };
+        let file = || vec![File { name: "a.txt".into(), mime: "text/plain".into(), data: b"hello".to_vec() }];
+        let first = c.save_draft(c.prepare(&draft, file(), vec![], Stage::Saving).await.unwrap(), None).await.unwrap();
+        draft.html = "Second".into();
+        let second = c.save_draft(c.prepare(&draft, file(), vec![], Stage::Saving).await.unwrap(), Some(&first.id)).await.unwrap();
+        assert!(first.id == second.id && first.message_id != second.message_id);
+        let drafts = c.list(View::Drafts, "", None).await.unwrap().threads;
+        assert_eq!(drafts.iter().filter(|d| d.id == t.id).count(), 1, "one draft, in the conversation it answers");
+        assert!(c.open_draft(&first.message_id).await.is_err(), "the replaced one is gone");
+
+        let opened = c.open_draft(&second.message_id).await.unwrap();
+        assert_eq!((opened.html.as_str(), opened.has_quote, opened.saved.id.as_str()), ("Second", true, first.id.as_str()));
+        assert_eq!((opened.files.len(), opened.files[0].data.as_slice()), (1, &b"hello"[..]));
+        // Two saves later the original message is long gone, but not its quoted image.
+        draft = Draft { mode: Mode::Draft, source_id: Some(second.message_id.clone()), html: "Third".into(), to: "a@example.com".into(), ..draft };
+        let mut now = opened.saved;
+        for _ in 0..2 {
+            now = c.save_draft(c.prepare(&draft, opened_files(&opened.files), vec![], Stage::Saving).await.unwrap(), Some(&now.id)).await.unwrap();
+        }
+        let m = c.message(&now.message_id).await.unwrap();
+        assert_eq!((m.thread_id.as_str(), m.attachments.len()), (t.id.as_str(), 2));
+        assert!(m.html.contains("Third") && m.html.contains("cid:logo@northwind") && m.html.matches("wrote:").count() == 1);
+
+        c.delete_draft(&now.id).await.unwrap();
+        assert!(c.list(View::Drafts, "", None).await.unwrap().threads.iter().all(|d| d.id != t.id));
+        let again = c.save_draft(c.prepare(&draft, vec![], vec![], Stage::Saving).await.unwrap(), Some(&now.id)).await.unwrap();
+        assert_ne!(again.id, now.id, "deleted elsewhere: what is being written is kept as a new draft");
+    }
+
+    fn opened_files(files: &[File]) -> Vec<File> {
+        files.iter().map(|f| File { name: f.name.clone(), mime: f.mime.clone(), data: f.data.clone() }).collect()
     }
 
     #[tokio::test]

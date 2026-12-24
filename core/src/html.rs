@@ -183,20 +183,97 @@ pub fn from_text(text: &str) -> String {
     out
 }
 
-/// Cleans what the compose box produced: simple formatting only.
-pub fn clean_editor(html: &str) -> String {
-    Builder::empty()
+/// Cleans what the compose box produced, or what it is about to show when a
+/// draft is opened: simple formatting, and only images that `image` knows.
+pub fn clean_editor(html: &str, image: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> String {
+    let out = Builder::empty()
         .add_tags(&[
             "b", "strong", "i", "em", "u", "s", "strike", "a", "p", "div", "br", "ul", "ol", "li",
-            "blockquote", "span", "h1", "h2", "h3", "pre", "code",
+            "blockquote", "span", "h1", "h2", "h3", "pre", "code", "img",
         ])
         .add_clean_content_tags(&["script", "style"])
+        .add_generic_attributes(&["style"])
         .add_tag_attributes("a", &["href"])
-        .url_schemes(HashSet::from(["http", "https", "mailto"]))
+        .add_tag_attributes("img", &["src", "alt", "width"])
+        .filter_style_properties(HashSet::from([
+            "color", "background-color", "font-family", "font-size", "font-weight", "font-style",
+            "text-align", "text-decoration", "text-decoration-line", "margin", "margin-left",
+            "padding", "padding-left", "border", "border-left",
+        ]))
+        .url_schemes(HashSet::from(["http", "https", "mailto", "cid", "mailimg"]))
         .url_relative(UrlRelative::Deny)
         .link_rel(None)
+        .attribute_filter(move |tag, attr, value| match (tag, attr) {
+            ("img", "src") => image(value).map(Cow::Owned),
+            ("a", "href") => is_external_link(value).then_some(Cow::Borrowed(value)),
+            (_, "style") => Some(Cow::Owned(defuse_css(value))),
+            _ => Some(Cow::Borrowed(value)),
+        })
         .clean(html)
-        .to_string()
+        .to_string();
+    drop_empty_images(&out)
+}
+
+/// An image whose address was refused is left as a bare tag; take that out too.
+fn drop_empty_images(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(start) = rest.find("<img") {
+        let end = start + 1 + tag_end(&rest[start + 1..]) + 1;
+        let tag = rest.get(start..end).unwrap_or(&rest[start..]);
+        out.push_str(&rest[..start]);
+        if tag.contains(" src=\"") {
+            out.push_str(tag);
+        }
+        rest = rest.get(end..).unwrap_or("");
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Splits a draft into the part being written and the quoted original below it.
+pub fn split_quote(html: &str) -> (String, Option<String>) {
+    // Lowercasing only ASCII keeps every position the same.
+    let lower = html.to_ascii_lowercase();
+    let mut from = 0;
+    let mut cut = None;
+    while let Some(start) = lower[from..].find("<div").map(|n| n + from) {
+        let end = start + 1 + tag_end(&lower[start + 1..]);
+        if lower[start..end].contains("gmail_quote") {
+            cut = Some(start);
+            break;
+        }
+        from = end;
+    }
+    let head = html[..cut.unwrap_or(html.len())].trim();
+    let head = if cut.is_some() { head.strip_suffix("<br>").unwrap_or(head).trim_end() } else { head };
+    (unwrap_div(head).to_string(), cut.map(|c| html[c..].to_string()))
+}
+
+/// Takes off the one `<div dir="ltr">` that goes round every message, so that
+/// saving and reopening does not add another each time.
+fn unwrap_div(html: &str) -> &str {
+    let Some(inner) = html.strip_prefix("<div dir=\"ltr\">").and_then(|h| h.strip_suffix("</div>")) else {
+        return html;
+    };
+    let mut depth = 0i32;
+    for (i, _) in inner.match_indices('<') {
+        if inner[i..].starts_with("<div") {
+            depth += 1;
+        } else if inner[i..].starts_with("</div") {
+            depth -= 1;
+        }
+        if depth < 0 {
+            return html;
+        }
+    }
+    inner
+}
+
+/// Whether the compose box would lose some of this draft's formatting.
+pub fn loses_formatting(html: &str) -> bool {
+    let lower = html.to_ascii_lowercase();
+    ["<table", "<font", "<style", "src=\"http", "src='http", "src=http"].iter().any(|t| lower.contains(t))
 }
 
 /// A readable plain text version, for the text part of outgoing mail and for
@@ -408,7 +485,24 @@ mod tests {
 
     #[test]
     fn the_editor_allows_simple_formatting_only() {
-        let out = clean_editor("<div onclick=x style='color:red'>Hi <b>x</b><script>1</script><img src=y><a href='javascript:1'>l</a></div>");
-        assert_eq!(out, "<div>Hi <b>x</b><a>l</a></div>");
+        let out = clean_editor("<div onclick=x style='color:red'>Hi <b>x</b><script>1</script><img src=y><a href='javascript:1'>l</a></div>", |_| None);
+        assert_eq!(out, "<div style=\"color:red\">Hi <b>x</b><a>l</a></div>");
+        let out = clean_editor("<span style='position:fixed;font-size:20px;background-color:url(https://x.test/a)'>a</span>", |_| None);
+        assert!(!out.contains("position") && out.contains("font-size:20px") && !out.contains("url("), "{out}");
+    }
+
+    #[test]
+    fn the_editor_keeps_only_images_it_knows() {
+        let html = "<img src=\"mailimg://localhost/7\" width=\"300\" onload=x> <img src=\"https://t.test/p.gif\"><img alt=\"a>b\">.";
+        let out = clean_editor(html, |src| (src == "mailimg://localhost/7").then(|| "cid:a@b".into()));
+        assert_eq!(out, "<img src=\"cid:a@b\" width=\"300\"> .");
+    }
+
+    #[test]
+    fn a_draft_is_split_where_the_quote_starts() {
+        let (head, tail) = split_quote("<div dir=\"ltr\"><div>Hi</div></div><br><DIV class=\"gmail_quote x\">On…<div>old</div></div>");
+        assert_eq!((head.as_str(), tail.as_deref()), ("<div>Hi</div>", Some("<DIV class=\"gmail_quote x\">On…<div>old</div></div>")));
+        assert_eq!(split_quote("<div dir=\"ltr\">a</div><div dir=\"ltr\">b</div>").0, "<div dir=\"ltr\">a</div><div dir=\"ltr\">b</div>");
+        assert_eq!(split_quote("ÄÖ <div"), ("ÄÖ <div".into(), None));
     }
 }

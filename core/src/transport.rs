@@ -16,6 +16,9 @@ pub enum Payload {
     Patch(Value),
     /// A finished message to send. Never repeated once Gmail may have it.
     Send { metadata: Value, raw: Vec<u8> },
+    /// A draft to store: a new one at `drafts`, or replacing `drafts/<id>`.
+    Draft { metadata: Value, raw: Vec<u8> },
+    Delete,
 }
 
 #[derive(Debug, Clone)]
@@ -123,7 +126,11 @@ impl GmailTransport {
                 .query(&r.query)
                 .json(body)
                 .timeout(Duration::from_secs(30)),
-            Payload::Send { metadata, raw } => {
+            Payload::Delete => self
+                .http
+                .delete(format!("{api}/gmail/v1/users/me/{}", r.path))
+                .timeout(Duration::from_secs(30)),
+            Payload::Send { metadata, raw } | Payload::Draft { metadata, raw } => {
                 let boundary = random_token();
                 let mut body = format!(
                     "--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{metadata}\r\n\
@@ -133,7 +140,10 @@ impl GmailTransport {
                 body.extend_from_slice(raw);
                 body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
                 self.http
-                    .post(format!("{api}/upload/gmail/v1/users/me/{}", r.path))
+                    .request(
+                        if r.path.starts_with("drafts/") { Method::PUT } else { Method::POST },
+                        format!("{api}/upload/gmail/v1/users/me/{}", r.path),
+                    )
                     .query(&[("uploadType", "multipart")])
                     .header("Content-Type", format!("multipart/related; boundary={boundary}"))
                     .body(body)
@@ -148,6 +158,8 @@ impl GmailTransport {
 impl Transport for GmailTransport {
     async fn call(&self, request: Request) -> Result<Vec<u8>> {
         let sending = matches!(request.payload, Payload::Send { .. });
+        // Repeating this could leave two copies of a draft.
+        let creating = matches!(request.payload, Payload::Draft { .. }) && request.path == "drafts";
         let mut rejected: Option<String> = None;
         let mut tries = 0;
         loop {
@@ -163,7 +175,7 @@ impl Transport for GmailTransport {
                     let Error::Network(text) = network(e) else { unreachable!() };
                     return Err(Error::MaybeSent(text));
                 }
-                Err(e) if last || sending => return Err(network(e)),
+                Err(e) if last || sending || creating => return Err(network(e)),
                 Err(_) => {
                     tokio::time::sleep(delay).await;
                     continue;
@@ -174,7 +186,7 @@ impl Transport for GmailTransport {
                 Ok(b) => b.to_vec(),
                 // Gmail had already accepted it.
                 Err(_) if sending && status.is_success() => return Ok(b"{}".to_vec()),
-                Err(e) if last || sending => return Err(network(e)),
+                Err(e) if last || sending || creating => return Err(network(e)),
                 Err(_) => continue,
             };
             if status.is_success() {
@@ -194,7 +206,7 @@ impl Transport for GmailTransport {
             if status.is_server_error() && sending {
                 return Err(Error::MaybeSent(format!("Gmail answered {status}")));
             }
-            if (busy || status.is_server_error()) && !last {
+            if (busy || (status.is_server_error() && !creating)) && !last {
                 tokio::time::sleep(delay).await;
                 continue;
             }
@@ -252,6 +264,23 @@ mod tests {
         let seen = seen.await.unwrap();
         assert!(seen[1].starts_with("POST /gmail/v1/users/me/labels/Label_1 ") && seen[1].ends_with(r#"{"a":1}"#));
         assert!(seen[2].starts_with("PATCH /gmail/v1/users/me/labels/Label_1 ") && seen[2].ends_with(r#"{"color":null}"#));
+    }
+
+    #[tokio::test]
+    async fn drafts_are_created_once_and_replaced_in_place() {
+        let draft = |path: &str| Request {
+            path: path.into(), query: vec![], payload: Payload::Draft { metadata: json!({"message": {}}), raw: b"Subject: x\r\n\r\nhi".to_vec() },
+        };
+        let (t, seen) = transport(vec![TOKEN, (503, "{}"), (200, "{}")]).await;
+        assert!(t.call(draft("drafts")).await.is_err(), "a second try could make a second draft");
+        t.call(draft("drafts/d1")).await.unwrap();
+        let seen = seen.await.unwrap();
+        assert!(seen[1].starts_with("POST /upload/gmail/v1/users/me/drafts?uploadType=multipart"));
+        assert!(seen[2].starts_with("PUT /upload/gmail/v1/users/me/drafts/d1?uploadType=multipart"));
+
+        let (t, seen) = transport(vec![TOKEN, (200, "")]).await;
+        t.call(Request { path: "drafts/d1".into(), query: vec![], payload: Payload::Delete }).await.unwrap();
+        assert!(seen.await.unwrap()[1].starts_with("DELETE /gmail/v1/users/me/drafts/d1 "));
     }
 
     #[tokio::test]

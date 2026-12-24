@@ -87,6 +87,8 @@ struct State {
     files: HashMap<String, Value>,
     /// Labels whose colour was changed, with what Gmail would answer.
     colors: HashMap<String, Value>,
+    /// Draft IDs with the message each now holds.
+    drafts: Vec<(String, String)>,
     counter: u64,
 }
 
@@ -170,7 +172,7 @@ impl State {
         match (&r.payload, path.as_slice()) {
             (Payload::Get, ["profile"]) => Ok(json!({"emailAddress": EMAIL})),
             (Payload::Get, ["settings", "sendAs"]) => Ok(json!({"sendAs": [
-                {"sendAsEmail": EMAIL, "displayName": "Sam Reed", "isPrimary": true, "isDefault": true},
+                {"sendAsEmail": EMAIL, "displayName": "Sam Reed", "isPrimary": true, "isDefault": true, "signature": "<div>Sam Reed<br><span style=\"color:#666666\">Reedworks</span></div>"},
                 {"sendAsEmail": "sam@reedworks.example", "displayName": "Sam at Reedworks", "verificationStatus": "accepted"},
             ]})),
             (Payload::Get, ["labels"]) => {
@@ -194,6 +196,35 @@ impl State {
                     .filter(|t| t.messages.iter().any(|m| has_label(m, label) && has_label(m, "UNREAD")))
                     .count();
                 Ok(json!({"id": label, "threadsUnread": unread}))
+            }
+            (Payload::Get, ["drafts"]) => {
+                let all = self.drafts.iter().map(|(id, m)| json!({"id": id, "message": {"id": m}}));
+                Ok(json!({"drafts": all.collect::<Vec<_>>()}))
+            }
+            (Payload::Draft { metadata, raw }, ["drafts", rest @ ..]) => {
+                let mut thread = metadata["message"]["threadId"].as_str().map(String::from);
+                if let [id] = rest {
+                    let old = self.drafts.iter().position(|(d, _)| d == id).ok_or_else(missing)?;
+                    thread = thread.or(self.remove(&self.drafts[old].1.clone(), true));
+                    self.remove(&self.drafts[old].1.clone(), true);
+                    self.drafts.remove(old);
+                }
+                let thread = self.add(raw, &["DRAFT"], 0, thread.as_deref())?;
+                self.threads.retain(|t| !t.messages.is_empty());
+                let message = self.threads.iter().find(|t| t.id == thread).and_then(|t| t.messages.last()).ok_or_else(missing)?;
+                let message = message["id"].as_str().unwrap_or("").to_string();
+                let id = match rest {
+                    [id] => id.to_string(),
+                    _ => format!("draft{}", self.next()),
+                };
+                self.drafts.push((id.clone(), message.clone()));
+                Ok(json!({"id": id, "message": {"id": message, "threadId": thread}}))
+            }
+            (Payload::Delete, ["drafts", id]) => {
+                let at = self.drafts.iter().position(|(d, _)| d == id).ok_or_else(missing)?;
+                let (_, message) = self.drafts.remove(at);
+                self.remove(&message, false);
+                Ok(json!({}))
             }
             (Payload::Get, ["threads"]) => Ok(self.list(r)),
             (Payload::Get, ["threads", id]) => {
@@ -227,6 +258,19 @@ impl State {
             }
             _ => Err(Error::Api(format!("The sample mailbox does not know “{}”", r.path))),
         }
+    }
+
+    /// Takes a message out and returns its thread's ID.
+    fn remove(&mut self, message: &str, keep_thread: bool) -> Option<String> {
+        let history = self.next();
+        let t = self.threads.iter_mut().find(|t| t.messages.iter().any(|m| m["id"] == message))?;
+        t.messages.retain(|m| m["id"] != message);
+        t.history = history;
+        let id = t.id.clone();
+        if !keep_thread {
+            self.threads.retain(|t| !t.messages.is_empty());
+        }
+        Some(id)
     }
 
     fn label(&self, id: &str) -> Option<Value> {
@@ -338,6 +382,7 @@ fn matches_query(m: &Value, query: &str) -> bool {
                 .iter()
                 .any(|(id, name, _)| name.to_lowercase().replace([' ', '/'], "-") == v.replace([' ', '/'], "-") && has_label(m, id)),
             ("in", "anywhere") => true,
+            ("in", "drafts") => has_label(m, "DRAFT"),
             ("in", label) => has_label(m, &label.to_uppercase()),
             _ => {
                 let snippet = m["snippet"].as_str().unwrap_or("").to_lowercase();
@@ -446,6 +491,11 @@ impl MockTransport {
             rest: text("Already in the trash."),
         }, &["TRASH"], 60 * 70, None);
 
+        let gifts = add(Mail {
+            from: me, to: "Ana Costa <ana@example.com>", subject: "Gift ideas", id: "draft-1@example.com", parent: None,
+            rest: html("<div dir=\"ltr\">Hi Ana,<div>What about a <b>head torch</b> for Leo?</div></div>"),
+        }, &["DRAFT"], 60 * 28, None);
+
         let people = ["Ana Costa <ana@example.com>", "Tom Becker <tom@example.com>", "City Library <notice@library.example>", "Mina Park <mina@example.com>"];
         let topics = ["Book club notes", "Parking permit reminder", "Draft agenda for Thursday", "Recipe you asked for", "Team photo", "Window repair quote"];
         for i in 0..64i64 {
@@ -455,6 +505,8 @@ impl MockTransport {
                 rest: html(&format!("<p>Hello Sam,</p><p>This is sample message {} about “{topic}”. It is here so that paging has something to page through.</p>", 64 - i)),
             }, if i % 9 == 0 { &["INBOX", "UNREAD"] } else if i % 6 == 5 { &["INBOX", "Label_4"] } else { &["INBOX"] }, 60 * (36 + i * 11), None);
         }
+        let gift_message = s.threads.iter().find(|t| t.id == gifts).and_then(|t| t.messages[0]["id"].as_str()).unwrap_or("").to_string();
+        s.drafts.push(("draft0".into(), gift_message));
         MockTransport { state: Mutex::new(s) }
     }
 }

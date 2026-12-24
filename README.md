@@ -8,7 +8,7 @@ macOS Keychain.
 It can read, search, send, reply, forward, archive, trash, star, label and mark mail as
 read or unread. Point at a conversation in the list for quick buttons. Press `?` in the app for the keyboard shortcuts. Drag the
 dividers to change the column widths, or double-click one to reset it. The widths
-are the only thing the app saves in a file (`layout.json` in its settings folder).
+are the only thing the app keeps in a file (`layout.json` in its settings folder).
 
 ## 1. Set up Google (once, about ten minutes)
 
@@ -118,12 +118,19 @@ archive and trash. It cannot delete mail permanently.
 in that time sends it first. If the connection drops while sending, the app does
 not retry by itself, since that could send twice.
 
+**Drafts.** What you write is saved to Gmail's Drafts a second or two after you
+stop typing, and replaced there on each save. Closing the app saves first, and
+asks only if that fails.
+
+**Opened attachments.** **Open** needs a real file, so the app puts one in the
+system's temporary folder and removes it when the app closes. Only documents,
+pictures and media can be opened; save anything else.
+
 ## Not in this version
 
-- Saving drafts to Gmail. A message you are writing is lost if the app is
-  force-closed (closing it normally asks first). Drafts made elsewhere can be
-  read in their conversation but not edited.
+- Google Drive links for files over 25 MB, confidential mode and scheduled send.
+  Drive needs a separate permission; Gmail's API does not offer the other two.
 - Creating, renaming or deleting labels (do that in Gmail; the app
   picks it up at the next refresh), and unread counts per label.
-- Filters, settings, snooze, scheduled send, several accounts.
+- Filters, settings, snooze, several accounts.
 - On macOS, saved attachments are not marked as downloaded from the internet.

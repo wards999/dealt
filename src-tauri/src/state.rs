@@ -1,5 +1,5 @@
 use mailcore::client::Client;
-use mailcore::compose::File;
+use mailcore::compose::{random_token, EditorImage, File, InlineFile};
 use mailcore::html::ImageRef;
 use mailcore::images::ImageFetcher;
 use mailcore::message::Message;
@@ -23,8 +23,10 @@ pub struct App {
     pub outbox: Outbox,
     /// Turns true when the app is closing: held mail goes out at once.
     pub closing: watch::Sender<bool>,
-    /// A message is being written.
+    /// Something typed is not in Gmail's Drafts yet.
     pub writing: AtomicBool,
+    /// Counts attempts to close, so a late reminder knows it is out of date.
+    pub close_attempt: AtomicU64,
     pub stop_sign_in: Notify,
     pub fetcher: ImageFetcher,
     images: Mutex<BTreeMap<u64, Picture>>,
@@ -46,6 +48,7 @@ impl App {
             outbox: Outbox::default(),
             closing: watch::channel(false).0,
             writing: AtomicBool::new(false),
+            close_attempt: AtomicU64::new(0),
             stop_sign_in: Notify::new(),
             fetcher: ImageFetcher::new()?,
             images: Mutex::default(),
@@ -93,6 +96,15 @@ impl App {
         Some(format!("{IMAGE_BASE}{id}"))
     }
 
+    /// The same for an attached picture that the text does not show.
+    pub fn register_part(&self, client: &Arc<Client>, message: &Message, part: &str) -> Option<String> {
+        let part = message.attachments.iter().find(|a| a.part_id == part)?.part_id.clone();
+        let id = self.next();
+        let picture = Picture::Inline { client: client.clone(), message: message.id.clone(), part };
+        self.images.lock().unwrap().insert(id, picture);
+        Some(format!("{IMAGE_BASE}{id}"))
+    }
+
     pub fn picture(&self, id: u64) -> Option<Picture> {
         self.images.lock().unwrap().get(&id).cloned()
     }
@@ -111,6 +123,23 @@ impl App {
                 Ok(File { name: f.name.clone(), mime: f.mime.clone(), data: f.data.clone() })
             })
             .collect()
+    }
+
+    pub fn file(&self, id: u64) -> Option<Arc<File>> {
+        self.files.lock().unwrap().get(&id).cloned()
+    }
+
+    /// Photos placed in a message, under the address the editor shows them by.
+    pub fn photos(&self, ids: &[u64]) -> Result<Vec<EditorImage>> {
+        let files = self.files(ids)?;
+        Ok(ids
+            .iter()
+            .zip(files)
+            .map(|(id, f)| EditorImage {
+                src: format!("{IMAGE_BASE}{id}"),
+                file: InlineFile { cid: format!("{}@photo", random_token()), mime: f.mime, data: f.data },
+            })
+            .collect())
     }
 
     pub fn drop_files(&self, ids: &[u64]) {

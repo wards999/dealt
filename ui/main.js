@@ -1,8 +1,9 @@
 import { $, h, invoke, toast, errorText, shortDate, fullDate, fileSize, mailFrame, icon } from "./util.js";
-import { compose, setUpCompose, setComposeAccount } from "./compose.js";
+import { compose, editDraft, flushDrafts, setUpCompose, setComposeAccount } from "./compose.js";
+import { viewPhotos } from "./viewer.js";
 import { setUpLayout } from "./layout.js";
 
-const VIEWS = { inbox: "Inbox", starred: "Starred", sent: "Sent", all: "All mail", spam: "Spam", trash: "Trash" };
+const VIEWS = { inbox: "Inbox", starred: "Starred", sent: "Sent", drafts: "Drafts", all: "All mail", spam: "Spam", trash: "Trash" };
 const REFRESH_SECONDS = 60;
 
 let account = null;
@@ -250,7 +251,7 @@ function drawRow(t, i) {
     box,
     h("button", { type: "button", class: t.starred ? "star on" : "star", "aria-label": t.starred ? "Remove star" : "Star",
       onclick: (e) => { e.stopPropagation(); act(t.starred ? "unstar" : "star", [t.id]); } }, t.starred ? "★" : "☆"),
-    h("span", { class: "who" }, who(t)),
+    h("span", { class: "who" }, t.only_draft ? null : who(t), t.labels.includes("DRAFT") ? h("span", { class: "draft" }, t.only_draft ? "Draft" : " · Draft") : null),
     h("span", { class: "date" }, shortDate(t.date_ms)),
     h("span", { class: "subject" }, t.subject || "(no subject)"),
     h("span", { class: "snippet" }, t.snippet),
@@ -274,6 +275,8 @@ const button = (label, run, key) => h("button", { type: "button", title: key ? `
 function actionsFor(chosen) {
   const place = search ? "" : view;
   const make = (name, icon, action, key) => ({ name, icon, key, run: (ids) => act(action, ids) });
+  const label = { name: "Label…", icon: "label", key: "l", run: chooseLabels };
+  if (chosen.length && chosen.every((t) => t.only_draft) && place !== "trash") return [make("Trash", "trash", "trash", "#"), label];
   return [
     place === "trash" ? make("Move to inbox", "inbox", "untrash")
     : place === "spam" ? make("Not spam", "inbox", "move_to_inbox")
@@ -281,7 +284,7 @@ function actionsFor(chosen) {
     : make("Move to inbox", "inbox", "move_to_inbox"),
     place !== "trash" && make("Trash", "trash", "trash", "#"),
     chosen.some((t) => t.unread) ? make("Mark read", "read", "mark_read", "Shift+I") : make("Mark unread", "unread", "mark_unread", "Shift+U"),
-    { name: "Label…", icon: "label", key: "l", run: chooseLabels },
+    label,
   ].filter(Boolean);
 }
 
@@ -352,7 +355,7 @@ async function refresh(quiet) {
     drawThreadLabels();
     countUnread();
     const now = open && row(open.thread.id);
-    if (now && now.message_count > open.thread.messages.length) showNewMessageNotice(now);
+    if (now && now.message_count > open.thread.messages.filter((m) => !m.labels.includes("DRAFT")).length) showNewMessageNotice(now);
   } catch (e) {
     if (run === listRun && (!quiet || e.kind === "signed_out")) failed(e);
   }
@@ -517,6 +520,11 @@ function closeThread() {
 }
 
 async function openThread(summary) {
+  if (summary.only_draft && !inTrash()) {
+    cursor = threads.findIndex((t) => t.id === summary.id);
+    drawList();
+    return editDraft(summary.last_message_id);
+  }
   const run = ++threadRun;
   // Until the new one is here, actions must not reach the previous one.
   open = null;
@@ -555,7 +563,7 @@ function drawThread() {
   const { thread } = open;
   const last = thread.messages.findLastIndex((m) => !m.labels.includes("DRAFT"));
   const parts = thread.messages.map((m, i) =>
-    drawMessage(m, i === last || thread.messages.length === 1 || m.labels.includes("UNREAD"), i === last));
+    drawMessage(m, i === last || thread.messages.length === 1 || m.labels.includes("UNREAD") || m.labels.includes("DRAFT"), i === last));
   $("thread").replaceChildren(h("div", { class: "bar" }), h("h2", {}, thread.subject || "(no subject)"),
     h("div", { class: "tags", id: "thread-labels" }), ...parts);
   drawThreadBar();
@@ -573,7 +581,7 @@ function drawMessage(m, expanded, isLast) {
   const head = h("button", { type: "button", class: "head" },
     h("span", { class: "from" }, h("b", {}, m.from?.name ?? m.from?.email ?? "(unknown sender)"),
       m.from?.name ? h("span", { class: "address" }, ` ${m.from.email}`) : null,
-      m.labels.includes("DRAFT") ? h("span", { class: "address" }, " · Draft (edit it in Gmail)") : null),
+      m.labels.includes("DRAFT") ? h("span", { class: "address" }, " · Draft") : null),
     h("time", {}, fullDate(m.date_ms)), detail);
   const box = h("article", { class: "message" }, head, content);
 
@@ -589,9 +597,8 @@ function drawMessage(m, expanded, isLast) {
   const fill = () => {
     const body = h("div", {}, "Loading…");
     const files = m.attachments.filter((a) => !a.inline);
-    content.append(body, h("ul", { class: "files" }, ...files.map((a) =>
-      h("li", {}, h("span", { class: "name", title: a.filename }, a.filename), h("span", { class: "quiet" }, fileSize(a.size)),
-        h("button", { type: "button", class: "link", "aria-label": `Save ${a.filename}`, onclick: (e) => saveFile(m, a, e.target) }, "Save…")))));
+    if (m.labels.includes("DRAFT")) content.append(h("div", { class: "reply-row" }, button("Continue writing", () => editDraft(m.id))));
+    content.append(body, drawFiles(m, files));
     if (isLast) {
       content.append(h("div", { class: "reply-row" }, button("Reply", () => compose("reply", m), "r"),
         button("Reply all", () => compose("reply_all", m), "a"), button("Forward", () => compose("forward", m), "f")));
@@ -601,6 +608,55 @@ function drawMessage(m, expanded, isLast) {
   head.addEventListener("click", () => set(content.hidden));
   set(expanded);
   return box;
+}
+
+const PICTURE = /^image\/(png|jpe?g|gif|webp|bmp)$/;
+const OPENS = /\.(pdf|txt|csv|md|docx|xlsx|pptx|od[tsp]|png|jpe?g|gif|webp|bmp|tiff?|heic|mp3|m4a|wav|ogg|mp4|m4v|mov|webm)$/i; // as in files.rs
+const THUMB_LIMIT = 5 * 1024 * 1024;
+
+function drawFiles(m, files) {
+  const pictures = files.filter((a) => PICTURE.test(a.mime));
+  const show = async (a) => {
+    try {
+      const urls = await Promise.all(pictures.map((p) => invoke("attachment_picture", { messageId: m.id, partId: p.part_id })));
+      viewPhotos(pictures.map((p, i) => ({ url: urls[i], name: p.filename, save: () => saveFile(m, p) })), pictures.indexOf(a));
+    } catch (e) { failed(e); }
+  };
+  const run = async (el, work) => {
+    el.disabled = true;
+    try { await work(); } catch (e) { failed(e); }
+    el.disabled = false;
+  };
+  const link = (text, label, onclick) => h("button", { type: "button", class: "link", "aria-label": label, onclick }, text);
+  const list = h("ul", { class: "files" }, ...files.map((a) => {
+    const picture = pictures.includes(a);
+    const thumb = picture ? h("button", { type: "button", class: "thumb", "aria-label": `View ${a.filename}`, onclick: () => show(a) }, icon("photo")) : null;
+    if (picture && a.size < THUMB_LIMIT) {
+      invoke("attachment_picture", { messageId: m.id, partId: a.part_id }).then((src) => thumb.replaceChildren(h("img", { src, alt: "" })), () => {});
+    }
+    return h("li", {}, thumb, h("span", { class: "name", title: a.filename }, a.filename), h("span", { class: "quiet" }, fileSize(a.size)),
+      picture ? link("View", `View ${a.filename}`, () => show(a))
+      : OPENS.test(a.filename) ? link("Open", `Open ${a.filename}`, (e) => run(e.target, () => invoke("open_attachment", { messageId: m.id, partId: a.part_id }))) : null,
+      link("Save…", `Save ${a.filename}`, (e) => saveFile(m, a, e.target)));
+  }));
+  if (files.length > 1) {
+    list.append(h("li", { class: "all" }, link(`Save all ${files.length}…`, "Save all files", (e) => run(e.target, async () => {
+      const done = await invoke("save_all", { messageId: m.id });
+      if (done) toast(`Saved ${done[0]} files in ${done[1]}`);
+    }))));
+  }
+  return list;
+}
+
+/** Lets the pictures that came inside a message be opened and saved. */
+function clickablePhotos(doc, m, photos) {
+  const known = new Map(photos);
+  const shown = [...doc.images].filter((i) => known.has(i.src) && !i.closest("a") && i.naturalWidth > 60);
+  const name = (i) => m.attachments.find((a) => a.part_id === known.get(i.src))?.filename ?? "photo";
+  shown.forEach((img, at) => {
+    img.style.cursor = "zoom-in";
+    img.addEventListener("click", () => viewPhotos(shown.map((i) => ({ url: i.src, name: name(i), save: () => saveFile(m, { part_id: known.get(i.src) }) })), at));
+  });
 }
 
 async function showBody(m, place, allowImages) {
@@ -613,7 +669,7 @@ async function showBody(m, place, allowImages) {
   }
   const n = body.blocked_images;
   const mail = h("div", { class: "mail" });
-  mail.append(mailFrame(body.document, { onKey: keys, onReady: (doc, fit) => foldQuote(doc, mail, fit) }));
+  mail.append(mailFrame(body.document, { onKey: keys, onReady: (doc, fit) => { foldQuote(doc, mail, fit); clickablePhotos(doc, m, body.photos); } }));
   place.replaceChildren(...(n ? [h("div", { class: "notice" },
     h("span", {}, n === 1 ? "1 remote image blocked. Showing it can tell the sender you opened this." : `${n} remote images blocked. Showing them can tell the sender you opened this.`),
     button("Show images", () => showBody(m, place, true)))] : []), mail);
@@ -631,7 +687,7 @@ function foldQuote(doc, mail, fit) {
   } }, "•••"));
 }
 
-async function saveFile(m, a, from) {
+async function saveFile(m, a, from = {}) {
   from.disabled = true;
   try {
     const name = await invoke("save_attachment", { messageId: m.id, partId: a.part_id });
@@ -644,7 +700,7 @@ async function saveFile(m, a, from) {
 
 const HELP = [["j / k", "Next / previous"], ["o or Enter", "Open"], ["u or Esc", "Back to list"], ["x", "Select"],
   ["e", "Archive"], ["#", "Trash"], ["s", "Star"], ["l", "Label"], ["z", "Undo"], ["Shift+I / Shift+U", "Mark read / unread"], ["c", "Compose"],
-  ["r / a / f", "Reply / all / forward"], ["Ctrl+Enter", "Send"], ["/", "Search"], ["g then i, s, t, a", "Inbox, starred, sent, all"],
+  ["r / a / f", "Reply / all / forward"], ["Ctrl+Enter", "Send"], ["/", "Search"], ["g then i, s, t, d, a", "Inbox, starred, sent, drafts, all"],
   ["Ctrl+R", "Refresh"], ["?", "This list"]];
 
 function showHelp() {
@@ -659,7 +715,7 @@ function move(step) {
   cursor = Math.max(0, Math.min(threads.length - 1, cursor + step));
   drawList();
   $("threads").children[cursor].scrollIntoView({ block: "nearest" });
-  if ($("app").classList.contains("reading")) openThread(threads[cursor]);
+  if ($("app").classList.contains("reading") && !threads[cursor].only_draft) openThread(threads[cursor]);
 }
 
 let afterG = 0;
@@ -682,7 +738,7 @@ function keys(e) {
   const last = open?.thread.messages.findLast((m) => !m.labels.includes("DRAFT"));
   const reading = $("app").classList.contains("reading");
   const at = targets().map(row).filter(Boolean);
-  const jump = Date.now() - afterG < 1200 && { i: "inbox", s: "starred", t: "sent", a: "all" }[e.key];
+  const jump = Date.now() - afterG < 1200 && { i: "inbox", s: "starred", t: "sent", d: "drafts", a: "all" }[e.key];
   afterG = 0;
   const run = jump ? () => { closeThread(); go(jump); } : {
     j: () => move(1), k: () => move(-1), ArrowDown: !reading && (() => move(1)), ArrowUp: !reading && (() => move(-1)),
@@ -722,6 +778,7 @@ $("retry").addEventListener("click", () => enter("start"));
 $("open-sample").addEventListener("click", () => enter("open_sample"));
 $("sign-out").addEventListener("click", async () => {
   try {
+    if (!await flushDrafts()) return toast("A message you are writing could not be saved to Drafts. Save or discard it first.");
     const warning = await invoke("sign_out");
     showWelcome(await invoke("status"), warning);
   } catch (e) { failed(e); }
@@ -738,9 +795,7 @@ $("search").addEventListener("search", () => { if (!$("search").value && search)
 $("refresh").addEventListener("click", () => refresh());
 $("more").addEventListener("click", () => load(true));
 document.addEventListener("keydown", keys);
-document.addEventListener("dragover", (e) => e.preventDefault());
-document.addEventListener("drop", (e) => e.preventDefault());
-setUpCompose({ afterSend: () => refresh(true) });
+setUpCompose({ afterSend: () => refresh(true), afterSave: () => { if (view === "drafts" && !search) refresh(true); } });
 setUpLayout();
 setInterval(() => refresh(true), REFRESH_SECONDS * 1000);
 enter("start");

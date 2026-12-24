@@ -6,15 +6,18 @@ use futures::stream::{self, StreamExt};
 use mailcore::address::Address;
 use mailcore::auth::{self, ClientConfig, SignIn};
 use mailcore::client::{Action, Client, Label, LabelColor, Page, View};
-use mailcore::compose::{Draft, File, Mode, Template, MAX_ATTACHMENTS};
+use mailcore::client::SavedDraft;
+use mailcore::compose::{Draft, File, Mode, Stage, Template, MAX_ATTACHMENTS};
 use mailcore::message::Thread;
 use mailcore::mock::MockTransport;
 use mailcore::transport::{http_client, Endpoints, GmailTransport};
-use mailcore::{files::safe_name, html, Error, Result};
+use mailcore::{files, files::safe_name, html, Error, Result};
+use mailcore::html::ImageRef;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
@@ -29,6 +32,7 @@ type Shared<'a> = State<'a, Arc<App>>;
 pub struct Account {
     email: String,
     send_as: Vec<Address>,
+    signatures: HashMap<String, String>,
     sample: bool,
 }
 
@@ -45,6 +49,7 @@ fn account(app: &App) -> Option<Account> {
     Some(Account {
         email: client.me.email.clone(),
         send_as: client.me.send_as.clone(),
+        signatures: client.me.signatures.clone(),
         sample: app.sample.load(Ordering::SeqCst),
     })
 }
@@ -190,12 +195,25 @@ pub async fn open_thread(app: Shared<'_>, id: String, in_trash: bool) -> Result<
 pub struct Body {
     document: String,
     blocked_images: usize,
+    /// Pictures that came with the message: their address and attachment.
+    photos: Vec<(String, String)>,
 }
 
 fn render(app: &Arc<App>, client: &Arc<Client>, m: Arc<mailcore::message::Message>, raw: &str, allow: bool) -> Body {
     let (app, client) = (app.clone(), client.clone());
-    let page = html::render(raw, IMAGE_BASE, allow, move |image| app.register(&client, &m, image));
-    Body { document: page.document, blocked_images: page.blocked_images }
+    let photos = Arc::new(Mutex::new(Vec::new()));
+    let found = photos.clone();
+    let page = html::render(raw, IMAGE_BASE, allow, move |image| {
+        let part = match &image {
+            ImageRef::Inline(cid) => m.inline_part(cid).map(|a| a.part_id.clone()),
+            ImageRef::Remote(_) => None,
+        };
+        let url = app.register(&client, &m, image)?;
+        found.lock().unwrap().extend(part.map(|p| (url.clone(), p)));
+        Some(url)
+    });
+    let photos = std::mem::take(&mut *photos.lock().unwrap());
+    Body { document: page.document, blocked_images: page.blocked_images, photos }
 }
 
 #[tauri::command]
@@ -269,6 +287,64 @@ pub async fn save_attachment(app: Shared<'_>, window: WebviewWindow, message_id:
     Ok(path.file_name().map(|n| n.to_string_lossy().into_owned()))
 }
 
+/// An address the page can show an attached picture from.
+#[tauri::command]
+pub async fn attachment_picture(app: Shared<'_>, message_id: String, part_id: String) -> Result<String> {
+    let client = app.client()?;
+    let m = check(&app, client.message(&message_id).await)?;
+    app.register_part(&client, &m, &part_id).ok_or_else(|| Error::invalid("That attachment is no longer there"))
+}
+
+/// Saves every listed file into a folder the user picks. Returns how many.
+#[tauri::command]
+pub async fn save_all(app: Shared<'_>, window: WebviewWindow, message_id: String) -> Result<Option<(usize, String)>> {
+    let client = app.client()?;
+    let m = check(&app, client.message(&message_id).await)?;
+    let picked = window.dialog().file().set_parent(&window).blocking_pick_folder();
+    let Some(folder) = picked.and_then(|p| p.into_path().ok()) else {
+        return Ok(None);
+    };
+    let mut count = 0;
+    for a in m.attachments.iter().filter(|a| !a.inline) {
+        let (_, data) = check(&app, client.attachment(&message_id, &a.part_id).await)?;
+        let name = files::free_name(&safe_name(&a.filename), |n| folder.join(n).exists());
+        let path = folder.join(name);
+        std::fs::write(&path, data).map_err(|e| Error::invalid(format!("Saved {count}, then: {e}")))?;
+        mark_as_downloaded(&path);
+        count += 1;
+    }
+    Ok(Some((count, folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy().into_owned())))
+}
+
+const OPENED: &str = "gmail-app-opened-";
+
+/// Opening needs a real file. It goes in a folder of its own that is removed
+/// when the app closes, or at the next start if a program still had it open.
+#[tauri::command]
+pub async fn open_attachment(app: Shared<'_>, message_id: String, part_id: String) -> Result<()> {
+    let client = app.client()?;
+    let (a, data) = check(&app, client.attachment(&message_id, &part_id).await)?;
+    let name = safe_name(&a.filename);
+    if !files::can_open(&name) {
+        return Err(Error::invalid("Save this kind of file instead of opening it from mail"));
+    }
+    let folder = std::env::temp_dir().join(format!("{OPENED}{}", mailcore::compose::random_token()));
+    let failed = |e: std::io::Error| Error::invalid(format!("Could not open the file: {e}"));
+    std::fs::create_dir(&folder).map_err(failed)?;
+    let path = folder.join(name);
+    std::fs::write(&path, data).map_err(failed)?;
+    mark_as_downloaded(&path);
+    open::that_detached(&path).map_err(failed)
+}
+
+pub fn remove_opened_files() {
+    for entry in std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(OPENED) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 /// Makes Windows warn before opening a program or macro that came by mail.
 #[cfg(windows)]
 fn mark_as_downloaded(path: &Path) {
@@ -287,26 +363,58 @@ pub struct Attached {
     id: u64,
     name: String,
     size: usize,
+    /// Where the page can show it from, if it is a picture.
+    url: Option<String>,
+}
+
+fn attach(app: &App, file: File) -> Attached {
+    let shown = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"].contains(&file.mime.as_str());
+    let (name, size) = (file.name.clone(), file.data.len());
+    let id = app.add_file(file);
+    Attached { id, name, size, url: shown.then(|| format!("{IMAGE_BASE}{id}")) }
+}
+
+fn mime_of(name: &str) -> String {
+    mime_guess::from_path(name).first_or_octet_stream().to_string()
+}
+
+fn too_big(name: &str) -> Error {
+    Error::invalid(format!("“{name}” is over Gmail's limit of 25 MB"))
 }
 
 /// The interface never handles paths: it gets a number for each picked file.
 #[tauri::command]
-pub async fn attach_files(app: Shared<'_>, window: WebviewWindow) -> Result<Vec<Attached>> {
-    let picked = window.dialog().file().set_parent(&window).blocking_pick_files().unwrap_or_default();
+pub async fn attach_files(app: Shared<'_>, window: WebviewWindow, photos: bool) -> Result<Vec<Attached>> {
+    let mut dialog = window.dialog().file().set_parent(&window);
+    if photos {
+        dialog = dialog.add_filter("Photos", &["png", "jpg", "jpeg", "gif", "webp", "bmp"]);
+    }
+    let picked = dialog.blocking_pick_files().unwrap_or_default();
     let mut out = Vec::new();
     for path in picked.into_iter().filter_map(|p| p.into_path().ok()) {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let failed = |e: std::io::Error| Error::invalid(format!("Could not read “{name}”: {e}"));
         if std::fs::metadata(&path).map_err(failed)?.len() > MAX_ATTACHMENTS as u64 {
-            return Err(Error::invalid(format!("“{name}” is over Gmail's limit of 25 MB")));
+            return Err(too_big(&name));
         }
         let data = std::fs::read(&path).map_err(failed)?;
-        let mime = mime_guess::from_path(&path).first_or_octet_stream().to_string();
-        let size = data.len();
-        let id = app.add_file(File { name: name.clone(), mime, data });
-        out.push(Attached { id, name, size });
+        out.push(attach(&app, File { mime: mime_of(&name), name, data }));
     }
     Ok(out)
+}
+
+/// A file that was dropped or pasted: its bytes, with the name in a header.
+#[tauri::command]
+pub async fn add_file(app: Shared<'_>, request: tauri::ipc::Request<'_>) -> Result<Attached> {
+    let name = request.headers().get("x-name").and_then(|n| n.to_str().ok()).unwrap_or("");
+    let name = safe_name(&percent_encoding::percent_decode_str(name).decode_utf8_lossy());
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err(Error::invalid("The file arrived damaged"));
+    };
+    if data.len() > MAX_ATTACHMENTS {
+        return Err(too_big(&name));
+    }
+    Ok(attach(&app, File { mime: mime_of(&name), name, data: data.clone() }))
 }
 
 #[tauri::command]
@@ -318,6 +426,72 @@ pub async fn drop_files(app: Shared<'_>, ids: Vec<u64>) -> Result<()> {
 #[tauri::command]
 pub async fn template(app: Shared<'_>, mode: Mode, source_id: Option<String>) -> Result<Template> {
     check(&app, app.client()?.template(mode, source_id.as_deref()).await)
+}
+
+#[tauri::command]
+pub async fn save_draft(app: Shared<'_>, draft: Draft, files: Vec<u64>, photos: Vec<u64>, draft_id: Option<String>) -> Result<SavedDraft> {
+    let client = app.client()?;
+    let message = check(&app, client.prepare(&draft, app.files(&files)?, app.photos(&photos)?, Stage::Saving).await)?;
+    check(&app, client.save_draft(message, draft_id.as_deref()).await)
+}
+
+#[tauri::command]
+pub async fn delete_draft(app: Shared<'_>, draft_id: String) -> Result<()> {
+    check(&app, app.client()?.delete_draft(&draft_id).await)
+}
+
+/// A draft from Gmail as the compose box needs it.
+#[derive(Serialize)]
+pub struct Continued {
+    saved: SavedDraft,
+    from: Option<String>,
+    to: String,
+    cc: String,
+    bcc: String,
+    subject: String,
+    html: String,
+    has_quote: bool,
+    loses_formatting: bool,
+    files: Vec<Attached>,
+    photos: Vec<Attached>,
+}
+
+#[tauri::command]
+pub async fn open_draft(app: Shared<'_>, message_id: String) -> Result<Continued> {
+    let client = app.client()?;
+    let d = check(&app, client.open_draft(&message_id).await)?;
+    let mut addresses = HashMap::new();
+    let mut photos = Vec::new();
+    for p in d.photos {
+        let photo = attach(&app, File { name: "photo".into(), mime: p.mime, data: p.data });
+        if let Some(url) = &photo.url {
+            addresses.insert(format!("cid:{}", p.cid), url.clone());
+        }
+        photos.push(photo);
+    }
+    let m = &d.message;
+    let list = mailcore::address::format_list;
+    let mine = |a: &&Address| client.me.send_as.iter().any(|s| s.same_mailbox(&a.email));
+    Ok(Continued {
+        from: m.from.as_ref().filter(mine).map(|a| a.email.clone()),
+        to: list(&m.to),
+        cc: list(&m.cc),
+        bcc: list(&m.bcc),
+        subject: m.subject.clone(),
+        html: html::clean_editor(&d.html, move |src| addresses.get(src).cloned()),
+        has_quote: d.has_quote,
+        loses_formatting: d.loses_formatting,
+        files: d.files.into_iter().map(|f| attach(&app, f)).collect(),
+        photos,
+        saved: d.saved,
+    })
+}
+
+/// The page has stored what was being written, or could not.
+#[tauri::command]
+pub async fn finish_closing(handle: AppHandle, saved: bool) -> Result<()> {
+    crate::finish_closing(&handle, saved);
+    Ok(())
 }
 
 #[tauri::command]
@@ -341,9 +515,9 @@ struct SendResult {
 /// Holds the message for a few seconds, then sends it. The outcome arrives as a
 /// `send-result` event.
 #[tauri::command]
-pub async fn send(app: Shared<'_>, handle: AppHandle, draft: Draft, files: Vec<u64>) -> Result<Held> {
+pub async fn send(app: Shared<'_>, handle: AppHandle, draft: Draft, files: Vec<u64>, photos: Vec<u64>, draft_id: Option<String>) -> Result<Held> {
     let client = app.client()?;
-    let message = check(&app, client.prepare(&draft, app.files(&files)?).await)?;
+    let message = check(&app, client.prepare(&draft, app.files(&files)?, app.photos(&photos)?, Stage::Sending).await)?;
     let id = app.outbox.hold(message);
     let app = app.inner().clone();
     tauri::async_runtime::spawn(async move {
@@ -354,6 +528,10 @@ pub async fn send(app: Shared<'_>, handle: AppHandle, draft: Draft, files: Vec<u
         }
         let Some(message) = app.outbox.take(id) else { return };
         let error = check(&app, client.send(message).await).err();
+        if let (None, Some(draft_id)) = (&error, draft_id) {
+            // The message is out; a draft left behind is only untidy.
+            let _ = client.delete_draft(&draft_id).await;
+        }
         app.outbox.sent();
         let failed = error.is_some();
         let _ = handle.emit("send-result", SendResult { id, error });

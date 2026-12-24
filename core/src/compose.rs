@@ -10,7 +10,7 @@ use mail_builder::headers::content_type::ContentType;
 use mail_builder::mime::MimePart;
 use mail_builder::MessageBuilder;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 /// Gmail's limit is 25 MB of attachments.
@@ -23,6 +23,8 @@ pub struct Identity {
     pub email: String,
     /// Always holds at least the account itself; the first is the default.
     pub send_as: Vec<Address>,
+    /// Signatures from Gmail's settings, by address. Cleaned for the editor.
+    pub signatures: HashMap<String, String>,
 }
 
 impl Identity {
@@ -38,6 +40,8 @@ pub enum Mode {
     Reply,
     ReplyAll,
     Forward,
+    /// Continuing a draft from Gmail; the source is that draft.
+    Draft,
 }
 
 /// What the compose box holds.
@@ -73,10 +77,26 @@ pub struct File {
     pub data: Vec<u8>,
 }
 
+#[derive(Clone)]
 pub struct InlineFile {
     pub cid: String,
     pub mime: String,
     pub data: Vec<u8>,
+}
+
+/// A photo placed in the text. `src` is its address in the editor.
+pub struct EditorImage {
+    pub src: String,
+    pub file: InlineFile,
+}
+
+/// Everything that travels with the text.
+#[derive(Default)]
+pub struct Parts {
+    pub files: Vec<File>,
+    /// Images the quoted original shows.
+    pub quoted: Vec<InlineFile>,
+    pub photos: Vec<EditorImage>,
 }
 
 /// A finished message, ready to hand to Gmail.
@@ -182,7 +202,9 @@ pub fn references(parent: &Message) -> Vec<String> {
 pub fn quote(mode: Mode, m: &Message) -> (String, Vec<String>) {
     let cids = Arc::new(Mutex::new(Vec::new()));
     let seen = cids.clone();
-    let body = html::clean(&m.html, Purpose::Quote, move |image| match image {
+    let tail = if mode == Mode::Draft { html::split_quote(&m.html).1.unwrap_or_default() } else { String::new() };
+    let original = if mode == Mode::Draft { &tail } else { &m.html };
+    let body = html::clean(original, Purpose::Quote, move |image| match image {
         ImageRef::Remote(url) => Some(url),
         ImageRef::Inline(cid) => {
             let mut seen = seen.lock().unwrap();
@@ -192,6 +214,9 @@ pub fn quote(mode: Mode, m: &Message) -> (String, Vec<String>) {
             Some(format!("cid:{cid}"))
         }
     });
+    if mode == Mode::Draft {
+        return (body, std::mem::take(&mut *cids.lock().unwrap()));
+    }
     let esc = |s: &str| html_escape::encode_text(s).into_owned();
     let date = Local
         .timestamp_millis_opt(m.date_ms)
@@ -221,6 +246,9 @@ pub fn quote(mode: Mode, m: &Message) -> (String, Vec<String>) {
 
 fn quote_text(mode: Mode, m: &Message) -> String {
     let (html, _) = quote(mode, m);
+    if mode == Mode::Draft {
+        return html::to_text(&html);
+    }
     let head_end = html.find("</div>").unwrap_or(0);
     let head = html::to_text(&html[..head_end]);
     if mode == Mode::Forward {
@@ -236,25 +264,41 @@ fn quote_text(mode: Mode, m: &Message) -> String {
     }
 }
 
-/// Builds the message Gmail will send. `parent` is the message `draft.source_id`
-/// names; `inline` holds the images its quoted body shows.
-pub fn build(
-    draft: &Draft,
-    parent: Option<&Message>,
-    files: Vec<File>,
-    inline: Vec<InlineFile>,
-    me: &Identity,
-) -> Result<Outgoing> {
-    let to = parse_typed(&draft.to)?;
-    let cc = parse_typed(&draft.cc)?;
-    let bcc = parse_typed(&draft.bcc)?;
+#[derive(Clone, Copy, PartialEq)]
+pub enum Stage {
+    /// Being stored while it is written: half-typed addresses are left out.
+    Saving,
+    Sending,
+}
+
+/// The addresses that are complete so far.
+fn finished_addresses(typed: &str) -> Vec<Address> {
+    parse_typed(typed).unwrap_or_else(|_| {
+        typed.split([',', ';']).filter_map(|part| parse_typed(part).ok()).flatten().collect()
+    })
+}
+
+/// Builds the message Gmail will send or store. `parent` is the message
+/// `draft.source_id` names.
+pub fn build(draft: &Draft, parent: Option<&Message>, parts: Parts, me: &Identity, stage: Stage) -> Result<Outgoing> {
+    let Parts { files, quoted: mut inline, photos } = parts;
+    let read = |typed: &str| if stage == Stage::Saving { Ok(finished_addresses(typed)) } else { parse_typed(typed) };
+    let to = read(&draft.to)?;
+    let cc = read(&draft.cc)?;
+    let bcc = read(&draft.bcc)?;
     let count = to.len() + cc.len() + bcc.len();
-    if count == 0 {
+    if count == 0 && stage == Stage::Sending {
         return Err(Error::invalid("Add at least one recipient"));
     }
     if count > MAX_RECIPIENTS {
         return Err(Error::invalid("Gmail allows at most 500 recipients in one message"));
     }
+    let addresses: HashMap<String, String> =
+        photos.iter().map(|p| (p.src.clone(), format!("cid:{}", p.file.cid))).collect();
+    let mut html = html::clean_editor(&draft.html, move |src| addresses.get(src).cloned());
+    // Photos that were deleted from the text again stay behind.
+    inline.extend(photos.into_iter().map(|p| p.file).filter(|f| html.contains(&format!("\"cid:{}\"", f.cid))));
+    html = format!("<div dir=\"ltr\">{html}</div>");
     let size: usize = files.iter().map(|f| f.data.len()).sum::<usize>()
         + inline.iter().map(|f| f.data.len()).sum::<usize>();
     if size > MAX_ATTACHMENTS {
@@ -266,7 +310,6 @@ pub fn build(
         .find(|a| a.same_mailbox(&draft.from))
         .ok_or_else(|| Error::invalid(format!("This account cannot send from “{}”", draft.from)))?;
 
-    let mut html = clean_body(&draft.html);
     let mut text = html::to_text(&html);
     if let Some(m) = parent.filter(|_| draft.quote) {
         html.push_str("<br>");
@@ -316,9 +359,20 @@ pub fn build(
     }
 
     let mut thread_id = None;
-    if let (Mode::Reply | Mode::ReplyAll, Some(parent)) = (draft.mode, parent) {
-        if let Some(id) = &parent.message_id {
-            message = message.in_reply_to(id.clone()).references(references(parent));
+    // A stored reply already names what it answers.
+    let answers = match (draft.mode, parent) {
+        (Mode::Reply | Mode::ReplyAll, Some(p)) => Some((p, p.message_id.clone(), references(p))),
+        (Mode::Draft, Some(p)) if !p.in_reply_to.is_empty() => {
+            Some((p, p.in_reply_to.last().cloned(), p.references.clone()))
+        }
+        _ => None,
+    };
+    if let Some((parent, id, references)) = answers {
+        if let Some(id) = id {
+            message = message.in_reply_to(id);
+            if !references.is_empty() {
+                message = message.references(references);
+            }
         }
         // Gmail only accepts a thread when the subject still matches. With a
         // new subject the message starts its own conversation.
@@ -330,10 +384,6 @@ pub fn build(
         .write_to_vec()
         .map_err(|e| Error::invalid(format!("Could not build the message: {e}")))?;
     Ok(Outgoing { raw, thread_id })
-}
-
-fn clean_body(html: &str) -> String {
-    format!("<div dir=\"ltr\">{}</div>", html::clean_editor(html))
 }
 
 fn mime_address(a: &Address) -> MimeAddress<'static> {
@@ -368,8 +418,14 @@ mod tests {
     fn me() -> Identity {
         Identity {
             email: "sam@example.com".into(),
+            signatures: HashMap::new(),
             send_as: vec![Address::new("Sam Reed", "sam@example.com"), Address::new("Sam", "sam@work.example")],
         }
+    }
+
+    /// As sent, with files and the images of the quoted original.
+    fn build(d: &Draft, parent: Option<&Message>, files: Vec<File>, quoted: Vec<InlineFile>, me: &Identity) -> Result<Outgoing> {
+        super::build(d, parent, Parts { files, quoted, photos: vec![] }, me, Stage::Sending)
     }
 
     fn received(raw: &str) -> Message {
@@ -455,6 +511,49 @@ mod tests {
         assert!(build(&d, Some(&sample()), vec![], vec![], &me()).unwrap().thread_id.is_none());
         d.subject = "Fwd: RE:  lunch".into();
         assert!(build(&d, Some(&sample()), vec![], vec![], &me()).unwrap().thread_id.is_some());
+    }
+
+    #[test]
+    fn photos_in_the_text_travel_with_it() {
+        let photo = |n: u8| EditorImage {
+            src: format!("mailimg://localhost/{n}"),
+            file: InlineFile { cid: format!("p{n}@x"), mime: "image/png".into(), data: vec![n; 9] },
+        };
+        let mut d = draft(Mode::New);
+        d.html = "<div style=\"color: red\">See</div><img src=\"mailimg://localhost/1\" width=\"300\">".into();
+        let parts = Parts { photos: vec![photo(1), photo(2)], ..Parts::default() };
+        let m = sent(&super::build(&d, None, parts, &me(), Stage::Sending).unwrap());
+        assert!(m.html.contains("src=\"cid:p1@x\"") && m.html.contains("color:red"), "{}", m.html);
+        assert_eq!(m.attachments.len(), 1, "a photo deleted from the text is not sent");
+        assert!(m.attachments[0].inline && m.attachments[0].data == Some(vec![1; 9]));
+    }
+
+    #[test]
+    fn a_draft_can_be_saved_unfinished_and_continued() {
+        let mut d = draft(Mode::Reply);
+        d.to = "Ann <ann@x.com>, bo".into();
+        assert!(super::build(&d, Some(&sample()), Parts::default(), &me(), Stage::Sending).is_err());
+        let saved = super::build(&d, Some(&sample()), Parts::default(), &me(), Stage::Saving).unwrap();
+        assert_eq!(saved.thread_id.as_deref(), Some("t1"));
+        let stored = sent(&saved);
+        assert_eq!(stored.to.len(), 1);
+
+        // Reopened from Gmail, changed, and sent.
+        let (head, tail) = html::split_quote(&stored.html);
+        assert_eq!(head, "<div>Yes, <b>noon</b>.</div>");
+        assert!(tail.is_some());
+        let mut d = draft(Mode::Draft);
+        d.html = head.replace("noon", "one");
+        let out = super::build(&d, Some(&stored), Parts::default(), &me(), Stage::Sending).unwrap();
+        assert_eq!(out.thread_id.as_deref(), Some("t"), "stays in its conversation");
+        let m = sent(&out);
+        assert_eq!((m.in_reply_to, m.references), (stored.in_reply_to, stored.references));
+        assert!(m.html.contains("<b>one</b>") && !m.html.contains("<b>noon</b>") && m.html.contains("<p>Noon?</p>"));
+        assert_eq!(m.html.matches("wrote:").count(), 1);
+        assert_eq!(m.html.matches("dir=\"ltr\"").count(), stored.html.matches("dir=\"ltr\"").count());
+        d.html.clear();
+        d.to.clear();
+        assert!(super::build(&d, None, Parts::default(), &me(), Stage::Saving).is_ok());
     }
 
     #[test]

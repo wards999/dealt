@@ -1287,6 +1287,7 @@ dependencies = [
  "mailcore",
  "mime_guess",
  "open",
+ "percent-encoding",
  "serde",
  "serde_json",
  "tauri",

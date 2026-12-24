@@ -22,6 +22,10 @@ pub async fn respond(app: Arc<App>, path: String) -> Response<Vec<u8>> {
 async fn load(app: &App, path: &str) -> Result<Image> {
     let missing = || Error::invalid("no such picture");
     let id = path.trim_start_matches('/').parse().map_err(|_| missing())?;
+    // A photo in the message being written.
+    if let Some(f) = app.file(id).filter(|f| is_raster(&f.mime)) {
+        return Ok(Image { mime: f.mime.clone(), data: f.data.clone() });
+    }
     match app.picture(id).ok_or_else(missing)? {
         // The sample mailbox never touches the network.
         Picture::Remote(_) if app.sample.load(Ordering::SeqCst) => Ok(Image {
