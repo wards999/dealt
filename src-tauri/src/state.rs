@@ -1,0 +1,119 @@
+use mailcore::client::Client;
+use mailcore::compose::File;
+use mailcore::html::ImageRef;
+use mailcore::images::ImageFetcher;
+use mailcore::message::Message;
+use mailcore::outbox::Outbox;
+use mailcore::{Error, Result};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use tokio::sync::{watch, Notify};
+
+/// Where the reading pane loads pictures from. The app answers these requests
+/// itself; see `images`.
+pub const IMAGE_BASE: &str = if cfg!(windows) { "http://mailimg.localhost/" } else { "mailimg://localhost/" };
+
+const KEEP_IMAGES: usize = 5000;
+
+pub struct App {
+    client: Mutex<Option<Arc<Client>>>,
+    /// The built-in sample mailbox is open instead of a real one.
+    pub sample: AtomicBool,
+    pub outbox: Outbox,
+    /// Turns true when the app is closing: held mail goes out at once.
+    pub closing: watch::Sender<bool>,
+    /// A message is being written.
+    pub writing: AtomicBool,
+    pub stop_sign_in: Notify,
+    pub fetcher: ImageFetcher,
+    images: Mutex<BTreeMap<u64, Picture>>,
+    files: Mutex<HashMap<u64, Arc<File>>>,
+    counter: AtomicU64,
+}
+
+#[derive(Clone)]
+pub enum Picture {
+    Remote(String),
+    Inline { client: Arc<Client>, message: String, part: String },
+}
+
+impl App {
+    pub fn new() -> Result<Self> {
+        Ok(App {
+            client: Mutex::default(),
+            sample: AtomicBool::new(false),
+            outbox: Outbox::default(),
+            closing: watch::channel(false).0,
+            writing: AtomicBool::new(false),
+            stop_sign_in: Notify::new(),
+            fetcher: ImageFetcher::new()?,
+            images: Mutex::default(),
+            files: Mutex::default(),
+            counter: AtomicU64::new(1),
+        })
+    }
+
+    pub fn client(&self) -> Result<Arc<Client>> {
+        self.client
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| Error::SignedOut("Please sign in.".into()))
+    }
+
+    pub fn set_client(&self, client: Option<Client>, sample: bool) {
+        *self.client.lock().unwrap() = client.map(Arc::new);
+        self.sample.store(sample, Ordering::SeqCst);
+        self.images.lock().unwrap().clear();
+        self.files.lock().unwrap().clear();
+    }
+
+    fn next(&self) -> u64 {
+        self.counter.fetch_add(1, Ordering::SeqCst)
+    }
+
+    /// Gives a picture an address the reading pane can load. Only pictures
+    /// registered here can be loaded at all.
+    pub fn register(&self, client: &Arc<Client>, message: &Message, image: ImageRef) -> Option<String> {
+        let picture = match image {
+            ImageRef::Remote(url) => Picture::Remote(url),
+            ImageRef::Inline(cid) => Picture::Inline {
+                client: client.clone(),
+                message: message.id.clone(),
+                part: message.inline_part(&cid)?.part_id.clone(),
+            },
+        };
+        let id = self.next();
+        let mut images = self.images.lock().unwrap();
+        images.insert(id, picture);
+        while images.len() > KEEP_IMAGES {
+            images.pop_first();
+        }
+        Some(format!("{IMAGE_BASE}{id}"))
+    }
+
+    pub fn picture(&self, id: u64) -> Option<Picture> {
+        self.images.lock().unwrap().get(&id).cloned()
+    }
+
+    pub fn add_file(&self, file: File) -> u64 {
+        let id = self.next();
+        self.files.lock().unwrap().insert(id, Arc::new(file));
+        id
+    }
+
+    pub fn files(&self, ids: &[u64]) -> Result<Vec<File>> {
+        let files = self.files.lock().unwrap();
+        ids.iter()
+            .map(|id| {
+                let f = files.get(id).ok_or_else(|| Error::invalid("An attachment is missing. Attach it again."))?;
+                Ok(File { name: f.name.clone(), mime: f.mime.clone(), data: f.data.clone() })
+            })
+            .collect()
+    }
+
+    pub fn drop_files(&self, ids: &[u64]) {
+        self.files.lock().unwrap().retain(|id, _| !ids.contains(id));
+    }
+}

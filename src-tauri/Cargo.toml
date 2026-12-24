@@ -1,0 +1,23 @@
+[package]
+name = "gmail-app"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Personal Gmail desktop app"
+
+[dependencies]
+futures = "0.3"
+keyring = { version = "3", features = ["windows-native", "apple-native"] }
+mailcore = { path = "../core" }
+mime_guess = "2"
+open = { version = "5", features = ["shellexecute-on-windows"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# custom-protocol builds the interface into the program, so a plain
+# `cargo build` is enough and the Tauri command-line tool is optional.
+tauri = { version = "2", features = ["custom-protocol"] }
+tauri-plugin-dialog = "2"
+tokio = { version = "1", features = ["time", "sync"] }
+
+[build-dependencies]
+tauri-build = "2"
