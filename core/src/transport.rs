@@ -1,0 +1,289 @@
+//! How requests reach Gmail. The real one uses HTTPS; `mock` answers in memory.
+
+use crate::auth::{self, ClientConfig};
+use crate::compose::random_token;
+use crate::{Error, Result};
+use async_trait::async_trait;
+use serde_json::Value;
+use std::time::{Duration, Instant};
+use tokio::sync::Mutex;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Payload {
+    Get,
+    Post(Value),
+    /// A finished message to send. Never repeated once Gmail may have it.
+    Send { metadata: Value, raw: Vec<u8> },
+}
+
+#[derive(Debug, Clone)]
+pub struct Request {
+    /// Below `users/me/`.
+    pub path: String,
+    pub query: Vec<(&'static str, String)>,
+    pub payload: Payload,
+}
+
+#[async_trait]
+pub trait Transport: Send + Sync {
+    async fn call(&self, request: Request) -> Result<Vec<u8>>;
+}
+
+pub struct Endpoints {
+    pub api: String,
+    pub token: String,
+}
+
+impl Default for Endpoints {
+    fn default() -> Self {
+        Endpoints {
+            api: "https://gmail.googleapis.com".into(),
+            token: auth::TOKEN_URL.into(),
+        }
+    }
+}
+
+pub struct GmailTransport {
+    http: reqwest::Client,
+    endpoints: Endpoints,
+    config: ClientConfig,
+    refresh_token: String,
+    access: Mutex<Option<(String, Instant)>>,
+    retry_delay: Duration,
+}
+
+pub fn http_client() -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        // The access token must not follow a redirect somewhere else.
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(network)
+}
+
+pub(crate) fn network(e: reqwest::Error) -> Error {
+    // `without_url` keeps search terms and tokens out of error text.
+    let e = e.without_url();
+    let mut text = e.to_string();
+    let mut source = std::error::Error::source(&e);
+    while let Some(s) = source {
+        text = s.to_string();
+        source = s.source();
+    }
+    Error::Network(text)
+}
+
+impl GmailTransport {
+    pub fn new(
+        config: ClientConfig,
+        refresh_token: String,
+        access: Option<(String, Instant)>,
+        endpoints: Endpoints,
+    ) -> Result<Self> {
+        Ok(GmailTransport {
+            http: http_client()?,
+            endpoints,
+            config,
+            refresh_token,
+            access: Mutex::new(access),
+            retry_delay: Duration::from_secs(1),
+        })
+    }
+
+    /// The current access token, refreshed when it is about to run out or when
+    /// Gmail has just rejected `rejected`. The lock means one refresh at a time.
+    async fn token(&self, rejected: Option<&str>) -> Result<String> {
+        let mut access = self.access.lock().await;
+        if let Some((token, expires)) = access.as_ref() {
+            if Some(token.as_str()) != rejected && Instant::now() + Duration::from_secs(60) < *expires {
+                return Ok(token.clone());
+            }
+        }
+        let fresh = auth::refresh(&self.http, &self.endpoints.token, &self.config, &self.refresh_token).await?;
+        *access = Some((fresh.access_token.clone(), fresh.expires));
+        Ok(fresh.access_token)
+    }
+
+    fn build(&self, r: &Request, token: &str) -> reqwest::RequestBuilder {
+        let api = &self.endpoints.api;
+        match &r.payload {
+            Payload::Get => self
+                .http
+                .get(format!("{api}/gmail/v1/users/me/{}", r.path))
+                .query(&r.query)
+                .timeout(Duration::from_secs(60)),
+            Payload::Post(body) => self
+                .http
+                .post(format!("{api}/gmail/v1/users/me/{}", r.path))
+                .query(&r.query)
+                .json(body)
+                .timeout(Duration::from_secs(30)),
+            Payload::Send { metadata, raw } => {
+                let boundary = random_token();
+                let mut body = format!(
+                    "--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{metadata}\r\n\
+                     --{boundary}\r\nContent-Type: message/rfc822\r\n\r\n"
+                )
+                .into_bytes();
+                body.extend_from_slice(raw);
+                body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+                self.http
+                    .post(format!("{api}/upload/gmail/v1/users/me/{}", r.path))
+                    .query(&[("uploadType", "multipart")])
+                    .header("Content-Type", format!("multipart/related; boundary={boundary}"))
+                    .body(body)
+                    .timeout(Duration::from_secs(300))
+            }
+        }
+        .bearer_auth(token)
+    }
+}
+
+#[async_trait]
+impl Transport for GmailTransport {
+    async fn call(&self, request: Request) -> Result<Vec<u8>> {
+        let sending = matches!(request.payload, Payload::Send { .. });
+        let mut rejected: Option<String> = None;
+        let mut tries = 0;
+        loop {
+            let token = self.token(rejected.as_deref()).await?;
+            tries += 1;
+            let last = tries >= 4;
+            let delay = self.retry_delay * 2u32.pow(tries - 1);
+
+            let response = match self.build(&request, &token).send().await {
+                Ok(r) => r,
+                // Failing to connect means nothing was sent.
+                Err(e) if sending && !e.is_connect() => {
+                    let Error::Network(text) = network(e) else { unreachable!() };
+                    return Err(Error::MaybeSent(text));
+                }
+                Err(e) if last || sending => return Err(network(e)),
+                Err(_) => {
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+            };
+            let status = response.status();
+            let body = match response.bytes().await {
+                Ok(b) => b.to_vec(),
+                // Gmail had already accepted it.
+                Err(_) if sending && status.is_success() => return Ok(b"{}".to_vec()),
+                Err(e) if last || sending => return Err(network(e)),
+                Err(_) => continue,
+            };
+            if status.is_success() {
+                return Ok(body);
+            }
+            let (reason, message) = api_error(&body);
+            if status.as_u16() == 401 {
+                if rejected.is_some() {
+                    return Err(Error::SignedOut("Google rejected the sign-in. Please sign in again.".into()));
+                }
+                rejected = Some(token);
+                continue;
+            }
+            // Refused before anything happened, so safe to repeat.
+            let busy = status.as_u16() == 429
+                || (status.as_u16() == 403 && reason.to_ascii_lowercase().contains("ratelimit"));
+            if status.is_server_error() && sending {
+                return Err(Error::MaybeSent(format!("Gmail answered {status}")));
+            }
+            if (busy || status.is_server_error()) && !last {
+                tokio::time::sleep(delay).await;
+                continue;
+            }
+            return Err(Error::Api(if message.is_empty() { status.to_string() } else { message }));
+        }
+    }
+}
+
+fn api_error(body: &[u8]) -> (String, String) {
+    let v: Value = serde_json::from_slice(body).unwrap_or_default();
+    let error = &v["error"];
+    (
+        error["errors"][0]["reason"].as_str().unwrap_or("").into(),
+        error["message"].as_str().unwrap_or("").into(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::tests::{config, serve};
+    use serde_json::json;
+
+    async fn transport(replies: Vec<(u16, &'static str)>) -> (GmailTransport, tokio::task::JoinHandle<Vec<String>>) {
+        let (url, seen) = serve(replies).await;
+        let endpoints = Endpoints { api: url.clone(), token: format!("{url}/token") };
+        let mut t = GmailTransport::new(config(), "refresh-1".into(), None, endpoints).unwrap();
+        t.retry_delay = Duration::from_millis(1);
+        (t, seen)
+    }
+
+    fn get() -> Request {
+        Request { path: "threads".into(), query: vec![("q", "a b&c".into())], payload: Payload::Get }
+    }
+
+    const TOKEN: (u16, &str) = (200, r#"{"access_token":"access-1","expires_in":3600}"#);
+
+    #[tokio::test]
+    async fn refreshes_signs_and_escapes() {
+        let (t, seen) = transport(vec![TOKEN, (200, "{}"), (200, "{}")]).await;
+        t.call(get()).await.unwrap();
+        t.call(get()).await.unwrap();
+        let seen = seen.await.unwrap();
+        assert!(seen[0].contains("refresh_token=refresh-1"));
+        assert!(seen[1].starts_with("GET /gmail/v1/users/me/threads?q=a+b%26c"));
+        assert!(seen[1].to_lowercase().contains("authorization: bearer access-1"));
+    }
+
+    #[tokio::test]
+    async fn a_rejected_token_is_replaced_once() {
+        let (t, seen) = transport(vec![TOKEN, (401, "{}"), (200, r#"{"access_token":"access-2","expires_in":3600}"#), (200, "ok")]).await;
+        assert_eq!(t.call(get()).await.unwrap(), b"ok");
+        assert!(seen.await.unwrap()[3].contains("access-2"));
+
+        let (t, _seen) = transport(vec![TOKEN, (401, "{}"), TOKEN, (401, "{}")]).await;
+        assert!(matches!(t.call(get()).await, Err(Error::SignedOut(_))));
+    }
+
+    #[tokio::test]
+    async fn an_expired_sign_in_is_reported() {
+        let (t, _seen) = transport(vec![(400, r#"{"error":"invalid_grant"}"#)]).await;
+        assert!(matches!(t.call(get()).await, Err(Error::SignedOut(_))));
+    }
+
+    #[tokio::test]
+    async fn waits_and_retries_when_gmail_is_busy() {
+        let busy = r#"{"error":{"message":"slow down","errors":[{"reason":"userRateLimitExceeded"}]}}"#;
+        let (t, seen) = transport(vec![TOKEN, (403, busy), (503, "{}"), (200, "ok")]).await;
+        assert_eq!(t.call(get()).await.unwrap(), b"ok");
+        seen.await.unwrap();
+        let (t, _seen) = transport(vec![TOKEN, (403, r#"{"error":{"message":"not enabled"}}"#)]).await;
+        assert_eq!(t.call(get()).await, Err(Error::Api("not enabled".into())));
+    }
+
+    #[tokio::test]
+    async fn an_unclear_send_is_never_repeated() {
+        let send = || Request {
+            path: "messages/send".into(),
+            query: vec![],
+            payload: Payload::Send { metadata: json!({"threadId": "t1"}), raw: b"Subject: x\r\n\r\nhi".to_vec() },
+        };
+        // The server would answer a second attempt, so a retry would succeed.
+        let (t, seen) = transport(vec![TOKEN, (503, "{}"), (200, "{}")]).await;
+        assert!(matches!(t.call(send()).await, Err(Error::MaybeSent(_))));
+        seen.abort();
+
+        // Status 0 makes the test server hang up without an answer.
+        let (t, _seen) = transport(vec![TOKEN, (0, ""), (200, "{}")]).await;
+        assert!(matches!(t.call(send()).await, Err(Error::MaybeSent(_))));
+
+        let (t, seen) = transport(vec![TOKEN, (429, "{}"), (200, "{}")]).await;
+        t.call(send()).await.unwrap();
+        let seen = seen.await.unwrap();
+        assert!(seen[2].starts_with("POST /upload/gmail/v1/users/me/messages/send?uploadType=multipart"));
+        assert!(seen[2].contains(r#"{"threadId":"t1"}"#) && seen[2].contains("message/rfc822\r\n\r\nSubject: x"));
+    }
+}

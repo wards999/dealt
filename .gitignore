@@ -1,0 +1,7 @@
+/target
+/src-tauri/gen
+# Never commit Google credentials
+client_secret*.json
+credentials*.json
+*.token
+.env
