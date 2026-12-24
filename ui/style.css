@@ -32,8 +32,8 @@ ul { list-style: none; margin: 0; padding: 0; }
 .card li { margin: 18px 0; }
 .card li p { margin: 4px 0 8px; color: var(--quiet); }
 
-#app { height: 100%; display: grid; grid-template-columns: 180px minmax(300px, 1fr) minmax(0, 2fr); }
-#sidebar { display: flex; flex-direction: column; padding: 14px 10px; gap: 12px; min-height: 0; }
+#app { height: 100%; display: grid; grid-template-columns: var(--side, 180px) var(--list, minmax(300px, 1fr)) minmax(0, 2fr); }
+#sidebar { position: relative; min-width: 0; display: flex; flex-direction: column; padding: 14px 10px; gap: 12px; min-height: 0; }
 #compose-button { padding: 9px; }
 .places button { width: 100%; display: flex; justify-content: space-between; border: 0; background: none; text-align: left; padding: 7px 10px; }
 .places button:hover { background: var(--hover); }
@@ -42,14 +42,14 @@ ul { list-style: none; margin: 0; padding: 0; }
 #labels button { gap: 8px; justify-content: flex-start; align-items: center; }
 #labels button span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dot { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--quiet); }
-.tags { display: flex; gap: 4px; min-width: 0; }
-.tag { background: var(--active); border-radius: 4px; padding: 0 6px; font-size: 12px; line-height: 1.6; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.tag { background: var(--active); border-radius: 4px; padding: 0 6px; font-size: 12px; line-height: 1.6; max-width: 100%; overflow-wrap: anywhere; }
 #parked { display: flex; flex-direction: column; gap: 4px; overflow: auto; }
 #parked button { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #account { margin-top: auto; font-size: 12px; color: var(--quiet); display: flex; flex-direction: column; align-items: flex-start; gap: 4px; overflow-wrap: anywhere; }
 #sample-badge { background: var(--active); color: var(--text); border-radius: 4px; padding: 1px 6px; }
 
-#list-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); border: solid var(--line); border-width: 0 1px; }
+#list-pane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); border: solid var(--line); border-width: 0 1px; }
 #search-form { display: flex; gap: 6px; padding: 10px; border-bottom: 1px solid var(--line); }
 #search { flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
 #bulk { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--active); }
@@ -63,9 +63,8 @@ ul { list-style: none; margin: 0; padding: 0; }
 .row.cursor { border-left-color: var(--accent); }
 .row input { margin: 3px 0 0; }
 .row .who, .row .subject, .row .snippet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row .line, .row .snippet { grid-column: 3 / 5; }
-.row .line { display: flex; gap: 6px; align-items: center; min-width: 0; }
-.row .subject { flex: 1 1 50%; }
+.row .subject, .row .snippet, .row .tags { grid-column: 3 / 5; }
+.row .tags { margin-top: 4px; }
 .row .snippet { color: var(--quiet); font-size: 13px; }
 .row .date { color: var(--quiet); font-size: 12px; padding-left: 8px; }
 .row.unread .who, .row.unread .subject, .row.unread .date { font-weight: 700; color: var(--text); }
@@ -73,10 +72,10 @@ ul { list-style: none; margin: 0; padding: 0; }
 .star.on { color: var(--star); }
 
 #thread-pane { min-width: 0; min-height: 0; overflow: hidden; }
-#thread { height: 100%; overflow-y: auto; padding: 0 20px 40px; outline: none; }
+#thread { height: 100%; overflow-y: auto; scrollbar-gutter: stable; padding: 0 20px 40px; outline: none; }
 #thread .bar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 0; background: var(--bg); }
 #thread h2 { font-size: 20px; margin: 6px 0 14px; overflow-wrap: anywhere; }
-#thread-labels { flex-wrap: wrap; margin: -8px 0 14px; }
+#thread-labels { margin: -8px 0 14px; }
 #thread-labels:empty { display: none; }
 .empty { height: 100%; display: grid; place-items: center; color: var(--quiet); }
 .notice { background: var(--active); border-radius: 6px; padding: 7px 12px; margin: 8px 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -115,6 +114,14 @@ ul { list-style: none; margin: 0; padding: 0; }
 #compose .tools button { border: 0; background: none; padding: 4px 8px; }
 #add-cc { margin-left: auto; }
 
+/* Mostly beside its column, to leave the scrollbar free. */
+.divider { position: absolute; z-index: 2; top: 0; bottom: 0; right: -7px; width: 9px; cursor: col-resize; touch-action: none; outline: none; }
+.divider::after { content: ""; position: absolute; top: 0; bottom: 0; left: 1px; width: 3px; }
+.divider:hover::after, .divider:focus-visible::after, .resizing .divider:active::after { background: var(--accent); }
+.resizing { cursor: col-resize; user-select: none; }
+/* So the pointer is not lost to the mail's own frame. */
+.resizing iframe { pointer-events: none; }
+
 #toasts { position: fixed; left: 20px; bottom: 20px; z-index: 10; display: flex; flex-direction: column; gap: 8px; max-width: 460px; }
 .toast { background: #1c2733; color: #fff; border-radius: 6px; padding: 10px 14px; display: flex; gap: 14px; align-items: center; box-shadow: 0 3px 14px #0006; overflow-wrap: anywhere; }
 .toast button { background: none; border: 0; color: #9fcbf3; font-weight: 600; padding: 0; white-space: nowrap; }
@@ -132,7 +139,8 @@ dialog h2 { margin: 0 0 10px; font-size: 18px; }
 kbd { background: var(--hover); border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; font: 12px ui-monospace, Consolas, monospace; }
 
 @media (max-width: 960px) {
-  #app { grid-template-columns: 150px minmax(0, 1fr); }
+  #app { grid-template-columns: var(--side, 150px) minmax(0, 1fr); }
+  #list-divider { display: none; }
   #thread-pane { display: none; }
   #app.reading #thread-pane { display: block; }
   #app.reading #list-pane { display: none; }

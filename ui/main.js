@@ -1,5 +1,6 @@
 import { $, h, invoke, toast, errorText, shortDate, fullDate, fileSize, mailFrame } from "./util.js";
 import { compose, setUpCompose, setComposeAccount } from "./compose.js";
+import { setUpLayout } from "./layout.js";
 
 const VIEWS = { inbox: "Inbox", starred: "Starred", sent: "Sent", all: "All mail", spam: "Spam", trash: "Trash" };
 const REFRESH_SECONDS = 60;
@@ -141,9 +142,7 @@ function tags(t) {
 
 function rowTags(t) {
   const all = tags(t);
-  if (!all.length) return null;
-  const more = all.length > 2 ? h("span", { class: "tag", title: all.slice(2).map((e) => e.title).join(", ") }, `+${all.length - 2}`) : null;
-  return h("span", { class: "tags" }, ...all.slice(0, 2), more);
+  return all.length ? h("span", { class: "tags" }, ...all) : null;
 }
 
 function drawThreadLabels() {
@@ -190,8 +189,9 @@ function drawRow(t, i) {
       onclick: (e) => { e.stopPropagation(); act(t.starred ? "unstar" : "star", [t.id]); } }, t.starred ? "★" : "☆"),
     h("span", { class: "who" }, who(t)),
     h("span", { class: "date" }, shortDate(t.date_ms)),
-    h("span", { class: "line" }, rowTags(t), h("span", { class: "subject" }, t.subject || "(no subject)")),
-    h("span", { class: "snippet" }, t.snippet));
+    h("span", { class: "subject" }, t.subject || "(no subject)"),
+    h("span", { class: "snippet" }, t.snippet),
+    rowTags(t));
 }
 
 function drawList(note) {
@@ -668,5 +668,6 @@ document.addEventListener("keydown", keys);
 document.addEventListener("dragover", (e) => e.preventDefault());
 document.addEventListener("drop", (e) => e.preventDefault());
 setUpCompose({ afterSend: () => refresh(true) });
+setUpLayout();
 setInterval(() => refresh(true), REFRESH_SECONDS * 1000);
 enter("start");

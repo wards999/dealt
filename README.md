@@ -6,7 +6,9 @@ kept in memory only. Your sign-in is stored in Windows Credential Manager or the
 macOS Keychain.
 
 It can read, search, send, reply, forward, archive, trash, star, label and mark mail as
-read or unread. Press `?` in the app for the keyboard shortcuts.
+read or unread. Press `?` in the app for the keyboard shortcuts. Drag the
+dividers to change the column widths, or double-click one to reset it. The widths
+are the only thing the app saves in a file (`layout.json` in its settings folder).
 
 ## 1. Set up Google (once, about ten minutes)
 

@@ -46,6 +46,8 @@ fn main() {
             commands::set_writing,
             commands::send,
             commands::undo_send,
+            commands::load_layout,
+            commands::save_layout,
         ])
         .setup(|tauri| {
             let handle = tauri.handle().clone();

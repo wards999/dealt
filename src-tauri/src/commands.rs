@@ -12,11 +12,11 @@ use mailcore::mock::MockTransport;
 use mailcore::transport::{http_client, Endpoints, GmailTransport};
 use mailcore::{files::safe_name, html, Error, Result};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 /// How long a sent message can be called back.
@@ -360,4 +360,32 @@ pub async fn send(app: Shared<'_>, handle: AppHandle, draft: Draft, files: Vec<u
 #[tauri::command]
 pub async fn undo_send(app: Shared<'_>, id: u64) -> Result<bool> {
     Ok(app.outbox.undo(id))
+}
+
+/// Column widths, the only thing the app keeps in a file.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layout {
+    side: Option<u32>,
+    list: Option<u32>,
+}
+
+fn layout_file(handle: &AppHandle) -> Result<PathBuf> {
+    let folder = handle.path().app_config_dir().map_err(|e| Error::invalid(e.to_string()))?;
+    Ok(folder.join("layout.json"))
+}
+
+/// A missing or damaged file means the standard widths.
+#[tauri::command]
+pub async fn load_layout(handle: AppHandle) -> Result<Layout> {
+    let text = std::fs::read_to_string(layout_file(&handle)?).unwrap_or_default();
+    Ok(serde_json::from_str(&text).unwrap_or_default())
+}
+
+#[tauri::command]
+pub async fn save_layout(handle: AppHandle, layout: Layout) -> Result<()> {
+    let file = layout_file(&handle)?;
+    let failed = |e: std::io::Error| Error::invalid(format!("Could not save the layout: {e}"));
+    std::fs::create_dir_all(file.parent().expect("the file is in a folder")).map_err(failed)?;
+    std::fs::write(file, serde_json::json!(layout).to_string()).map_err(failed)
 }

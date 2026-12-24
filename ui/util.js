@@ -60,8 +60,13 @@ export function fileSize(n) {
 export function mailFrame(html, { onKey, onReady } = {}) {
   const frame = h("iframe", { sandbox: "allow-same-origin allow-popups", referrerpolicy: "no-referrer", title: "Message" });
   let fits = 0;
+  let width = 0;
   const fit = () => {
     const body = frame.contentDocument?.body;
+    if (frame.clientWidth !== width) {
+      width = frame.clientWidth;
+      fits = 0;
+    }
     // The limit stops mail sized to its own window from growing for ever.
     if (!body || fits++ > 60) return;
     const root = frame.contentDocument.documentElement;
