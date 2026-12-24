@@ -24,6 +24,7 @@ const ICONS = {
   read: "M2 6.5L8 2.5l6 4V13H2zM2 6.5l6 4 6-4",
   unread: "M2 3.5h12v9H2zM2 4l6 5 6-5",
   label: "M2 3h7l5 5-5 5H2zM5 8h.01",
+  color: "M8 2C5.5 5.2 4 7.4 4 9.7a4 4 0 0 0 8 0C12 7.4 10.5 5.2 8 2zM6.3 10a1.8 1.8 0 0 0 1.7 1.8",
 };
 
 export function icon(name) {

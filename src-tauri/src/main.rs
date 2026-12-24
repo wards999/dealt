@@ -34,6 +34,7 @@ fn main() {
             commands::sign_out,
             commands::list,
             commands::labels,
+            commands::set_label_color,
             commands::unread_count,
             commands::open_thread,
             commands::message_body,

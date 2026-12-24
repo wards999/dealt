@@ -85,6 +85,8 @@ struct Thread {
 struct State {
     threads: Vec<Thread>,
     files: HashMap<String, Value>,
+    /// Labels whose colour was changed, with what Gmail would answer.
+    colors: HashMap<String, Value>,
     counter: u64,
 }
 
@@ -172,15 +174,18 @@ impl State {
                 {"sendAsEmail": "sam@reedworks.example", "displayName": "Sam at Reedworks", "verificationStatus": "accepted"},
             ]})),
             (Payload::Get, ["labels"]) => {
-                let own = LABELS.iter().map(|(id, name, color)| {
-                    let mut l = json!({"id": id, "name": name, "type": "user"});
-                    if let Some((text, background)) = color {
-                        l["color"] = json!({"textColor": text, "backgroundColor": background});
-                    }
-                    l
-                });
+                let own = LABELS.iter().filter_map(|(id, ..)| self.label(id));
                 let system = ["INBOX", "UNREAD"].map(|id| json!({"id": id, "name": id, "type": "system"}));
                 Ok(json!({"labels": system.into_iter().chain(own).collect::<Vec<_>>()}))
+            }
+            (Payload::Patch(body), ["labels", id]) => {
+                let color = &body["color"];
+                // Gmail refuses every colour that is not on its list; one is enough here.
+                if color["backgroundColor"] == "#123456" {
+                    return Err(Error::Api("Label color #123456 is not on the allowed color palette".into()));
+                }
+                self.colors.insert(id.to_string(), color.clone());
+                self.label(id).ok_or_else(missing)
             }
             (Payload::Get, ["labels", label]) => {
                 let unread = self
@@ -222,6 +227,16 @@ impl State {
             }
             _ => Err(Error::Api(format!("The sample mailbox does not know “{}”", r.path))),
         }
+    }
+
+    fn label(&self, id: &str) -> Option<Value> {
+        let (id, name, color) = LABELS.iter().find(|(l, ..)| *l == id)?;
+        let mut l = json!({"id": id, "name": name, "type": "user"});
+        let original = color.map(|(text, background)| json!({"textColor": text, "backgroundColor": background}));
+        if let Some(color) = self.colors.get(*id).cloned().or(original).filter(|c| !c.is_null()) {
+            l["color"] = color;
+        }
+        Some(l)
     }
 
     fn change(&mut self, kind: &str, id: &str, verb: &str, body: &Value) -> Option<Value> {

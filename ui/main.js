@@ -8,6 +8,7 @@ const REFRESH_SECONDS = 60;
 let account = null;
 let view = "inbox"; // or "label:<ID>"
 let labels = null; // null until Gmail has answered
+let labelRun = 0;
 let search = "";
 let threads = [];
 let next = null;
@@ -28,6 +29,7 @@ function showWelcome(status, error, ended = false) {
   labels = null;
   checked.clear();
   $("label-menu").close();
+  $("color-menu").close();
   setComposeAccount(null);
   document.title = "Gmail App";
   $("app").hidden = true;
@@ -107,10 +109,11 @@ function arrange(list) {
 }
 
 async function loadLabels() {
+  const run = ++labelRun;
   const from = account;
   try {
     const list = await invoke("labels");
-    if (from !== account) return;
+    if (from !== account || run !== labelRun) return;
     labels = arrange(list);
   } catch { return; } // The next refresh tries again; the list itself reports trouble.
   if (labelId() && !labelOf(labelId())) {
@@ -118,6 +121,10 @@ async function loadLabels() {
     closeThread();
     return go("inbox");
   }
+  drawAllLabels();
+}
+
+function drawAllLabels() {
   drawViews();
   drawList($("list-note").textContent);
   drawThreadLabels();
@@ -157,8 +164,64 @@ function drawLabels() {
     const el = h("button", { type: "button", title: l.name, "aria-current": !search && to === view ? "page" : null,
       onclick: () => go(to) }, dot(l), h("span", {}, l.short));
     el.style.paddingLeft = `${10 + 14 * l.depth}px`;
-    return h("li", {}, el);
+    const name = `Color of ${l.name}`;
+    return h("li", { oncontextmenu: (e) => { e.preventDefault(); chooseColor(l); } }, el,
+      h("button", { type: "button", class: "recolor", title: "Change color", "aria-label": name, onclick: () => chooseColor(l) }, icon("color")));
   }));
+}
+
+// A choice from the list Gmail allows: light, medium and dark of each.
+const COLORS = {
+  red: ["#f2b2a8", "#fb4c2f", "#8a1c0a"], orange: ["#ffc8af", "#ff7537", "#7a2e0b"], amber: ["#ffdeb5", "#ffad47", "#7a4706"],
+  yellow: ["#fbe983", "#fad165", "#594c05"], green: ["#b3efd3", "#16a766", "#0b4f30"], teal: ["#98d7e4", "#2da2bb", "#0d3b44"],
+  blue: ["#b6cff5", "#4986e7", "#0d3472"], purple: ["#e3d7ff", "#a479e2", "#3d188e"], pink: ["#fbd3e0", "#f691b3", "#711a36"],
+  gray: ["#e7e7e7", "#999999", "#464646"],
+};
+
+/** Black or white, whichever is easier to read on the color. */
+function textOn(background) {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(background.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? "#000000" : "#ffffff";
+}
+
+function chooseColor(l) {
+  const menu = $("color-menu");
+  const pick = (color) => { menu.close(); setColor(l, color); };
+  const swatch = (background, name) => {
+    const text = textOn(background);
+    const el = h("button", { type: "button", class: "swatch", title: name, "aria-label": name,
+      "aria-pressed": String(background === l.background_color), onclick: () => pick({ text, background }) }, "a");
+    el.style.background = background;
+    el.style.color = text;
+    return el;
+  };
+  const tones = [(n) => `Light ${n}`, (n) => n[0].toUpperCase() + n.slice(1), (n) => `Dark ${n}`];
+  menu.replaceChildren(h("h2", { id: "color-title" }, `Color of ${l.name}`),
+    h("div", { class: "swatches" }, ...tones.flatMap((tone, i) => Object.entries(COLORS).map(([n, c]) => swatch(c[i], tone(n))))),
+    h("p", { class: "quiet" }, "This changes the label in Gmail too."),
+    h("footer", {}, l.background_color ? button("No color", () => pick(null)) : null, button("Cancel", () => menu.close())));
+  menu.showModal();
+}
+
+async function setColor(l, color, undoing = false) {
+  const from = account;
+  let now;
+  try {
+    now = await invoke("set_label_color", { id: l.id, color });
+  } catch (e) { return failed(e); }
+  if (from !== account) return;
+  labelRun++; // A list asked for earlier may still have the old color.
+  labels = labels?.map((x) => x.id === l.id ? { ...x, text_color: now.text_color, background_color: now.background_color } : x);
+  drawAllLabels();
+  if (!color && now.background_color) return toast("Gmail kept the old color. You can remove it on the Gmail website.");
+  if (undoing) return;
+  const before = l.background_color && l.text_color ? { text: l.text_color, background: l.background_color } : null;
+  const undo = () => { lastUndo = null; setColor(l, before, true); };
+  lastUndo?.close();
+  lastUndo = { close: toast("Color changed", { seconds: 8, actions: { Undo: undo } }), run: undo };
 }
 
 function drawViews(unread) {

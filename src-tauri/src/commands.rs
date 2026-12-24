@@ -5,7 +5,7 @@ use crate::{keychain, IMAGE_BASE};
 use futures::stream::{self, StreamExt};
 use mailcore::address::Address;
 use mailcore::auth::{self, ClientConfig, SignIn};
-use mailcore::client::{Action, Client, Label, Page, View};
+use mailcore::client::{Action, Client, Label, LabelColor, Page, View};
 use mailcore::compose::{Draft, File, Mode, Template, MAX_ATTACHMENTS};
 use mailcore::message::Thread;
 use mailcore::mock::MockTransport;
@@ -169,6 +169,11 @@ pub async fn list(app: Shared<'_>, view: View, search: String, page: Option<Stri
 #[tauri::command]
 pub async fn labels(app: Shared<'_>) -> Result<Vec<Label>> {
     check(&app, app.client()?.labels().await)
+}
+
+#[tauri::command]
+pub async fn set_label_color(app: Shared<'_>, id: String, color: Option<LabelColor>) -> Result<Label> {
+    check(&app, app.client()?.set_label_color(&id, color).await)
 }
 
 #[tauri::command]

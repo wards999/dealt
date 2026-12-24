@@ -4,6 +4,7 @@ use crate::auth::{self, ClientConfig};
 use crate::compose::random_token;
 use crate::{Error, Result};
 use async_trait::async_trait;
+use reqwest::Method;
 use serde_json::Value;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
@@ -12,6 +13,7 @@ use tokio::sync::Mutex;
 pub enum Payload {
     Get,
     Post(Value),
+    Patch(Value),
     /// A finished message to send. Never repeated once Gmail may have it.
     Send { metadata: Value, raw: Vec<u8> },
 }
@@ -112,9 +114,12 @@ impl GmailTransport {
                 .get(format!("{api}/gmail/v1/users/me/{}", r.path))
                 .query(&r.query)
                 .timeout(Duration::from_secs(60)),
-            Payload::Post(body) => self
+            Payload::Post(body) | Payload::Patch(body) => self
                 .http
-                .post(format!("{api}/gmail/v1/users/me/{}", r.path))
+                .request(
+                    if matches!(r.payload, Payload::Patch(_)) { Method::PATCH } else { Method::POST },
+                    format!("{api}/gmail/v1/users/me/{}", r.path),
+                )
                 .query(&r.query)
                 .json(body)
                 .timeout(Duration::from_secs(30)),
@@ -236,6 +241,17 @@ mod tests {
         assert!(seen[0].contains("refresh_token=refresh-1"));
         assert!(seen[1].starts_with("GET /gmail/v1/users/me/threads?q=a+b%26c"));
         assert!(seen[1].to_lowercase().contains("authorization: bearer access-1"));
+    }
+
+    #[tokio::test]
+    async fn changes_go_out_with_the_right_method() {
+        let (t, seen) = transport(vec![TOKEN, (200, "{}"), (200, "{}")]).await;
+        for payload in [Payload::Post(json!({"a": 1})), Payload::Patch(json!({"color": null}))] {
+            t.call(Request { path: "labels/Label_1".into(), query: vec![], payload }).await.unwrap();
+        }
+        let seen = seen.await.unwrap();
+        assert!(seen[1].starts_with("POST /gmail/v1/users/me/labels/Label_1 ") && seen[1].ends_with(r#"{"a":1}"#));
+        assert!(seen[2].starts_with("PATCH /gmail/v1/users/me/labels/Label_1 ") && seen[2].ends_with(r#"{"color":null}"#));
     }
 
     #[tokio::test]

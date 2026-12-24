@@ -123,7 +123,7 @@ not retry by itself, since that could send twice.
 - Saving drafts to Gmail. A message you are writing is lost if the app is
   force-closed (closing it normally asks first). Drafts made elsewhere can be
   read in their conversation but not edited.
-- Creating, renaming, colouring or deleting labels (do that in Gmail; the app
+- Creating, renaming or deleting labels (do that in Gmail; the app
   picks it up at the next refresh), and unread counts per label.
 - Filters, settings, snooze, scheduled send, several accounts.
 - On macOS, saved attachments are not marked as downloaded from the internet.

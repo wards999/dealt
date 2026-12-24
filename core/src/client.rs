@@ -66,6 +66,12 @@ pub struct Page {
     pub next: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct LabelColor {
+    pub text: String,
+    pub background: String,
+}
+
 pub struct Client {
     transport: Box<dyn Transport>,
     pub me: Identity,
@@ -189,23 +195,18 @@ impl Client {
 
     pub async fn labels(&self) -> Result<Vec<Label>> {
         let found = self.get("labels".into(), vec![]).await?;
-        let text = |v: &Value| v.as_str().map(String::from);
-        Ok(found["labels"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|l| l["type"] == "user")
-            .filter_map(|l| {
-                Some(Label {
-                    id: text(&l["id"])?,
-                    name: text(&l["name"])?,
-                    text_color: text(&l["color"]["textColor"]),
-                    background_color: text(&l["color"]["backgroundColor"]),
-                    in_sidebar: l["labelListVisibility"] != "labelHide",
-                    in_list: l["messageListVisibility"] != "hide",
-                })
-            })
-            .collect())
+        let all = found["labels"].as_array().into_iter().flatten();
+        Ok(all.filter(|l| l["type"] == "user").filter_map(label).collect())
+    }
+
+    /// Gmail accepts only the colours on its own list, and always both at once.
+    /// `None` takes the colour off. Returns the label as Gmail now has it.
+    pub async fn set_label_color(&self, label_id: &str, color: Option<LabelColor>) -> Result<Label> {
+        let path = format!("labels/{}", id(label_id)?);
+        let color = color.map(|c| json!({"textColor": c.text, "backgroundColor": c.background}));
+        let payload = Payload::Patch(json!({"color": color}));
+        let answer = parse(&self.transport.call(Request { path, query: vec![], payload }).await?)?;
+        label(&answer).ok_or_else(|| Error::Api("Gmail did not confirm the new color".into()))
     }
 
     pub async fn unread_count(&self) -> Result<u64> {
@@ -345,6 +346,18 @@ impl Client {
     }
 }
 
+fn label(l: &Value) -> Option<Label> {
+    let text = |v: &Value| v.as_str().map(String::from);
+    Some(Label {
+        id: text(&l["id"])?,
+        name: text(&l["name"])?,
+        text_color: text(&l["color"]["textColor"]),
+        background_color: text(&l["color"]["backgroundColor"]),
+        in_sidebar: l["labelListVisibility"] != "labelHide",
+        in_list: l["messageListVisibility"] != "hide",
+    })
+}
+
 fn send_as(settings: &Value, email: &str) -> Vec<Address> {
     let mut list: Vec<(bool, Address)> = settings["sendAs"]
         .as_array()
@@ -459,6 +472,20 @@ mod tests {
 
         let wrong = Action::Label { add: vec!["Label_gone".into()], remove: vec![] };
         assert!(c.act(&wrong, &t.id, &t.last_message_id).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_label_can_be_recolored_and_cleared() {
+        let c = client().await;
+        let color = |text: &str, background: &str| Some(LabelColor { text: text.into(), background: background.into() });
+        let now = c.set_label_color("Label_3", color("#ffffff", "#0d3472")).await.unwrap();
+        assert_eq!((now.name.as_str(), now.background_color.as_deref()), ("Home", Some("#0d3472")));
+        let listed = || async { c.labels().await.unwrap().into_iter().find(|l| l.id == "Label_3").unwrap() };
+        assert_eq!(listed().await, now);
+        assert_eq!(c.set_label_color("Label_3", None).await.unwrap().background_color, None);
+        assert_eq!(listed().await.text_color, None);
+        assert!(c.set_label_color("Label_3", color("#ffffff", "#123456")).await.is_err(), "not on Gmail's list");
+        assert!(c.set_label_color("../x", None).await.is_err());
     }
 
     #[test]

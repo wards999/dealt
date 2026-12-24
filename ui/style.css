@@ -40,6 +40,11 @@ ul { list-style: none; margin: 0; padding: 0; }
 .places button[aria-current] { background: var(--active); font-weight: 600; }
 #labels { border-top: 1px solid var(--line); padding-top: 10px; overflow-y: auto; min-height: 60px; }
 #labels button { gap: 8px; justify-content: flex-start; align-items: center; }
+#labels li { position: relative; }
+#labels li:hover > button:first-child, #labels li:focus-within > button:first-child { padding-right: 34px; }
+#labels .recolor { position: absolute; top: 50%; right: 4px; translate: 0 -50%; width: auto; padding: 5px; line-height: 0; opacity: 0; }
+#labels li:hover .recolor, #labels .recolor:focus-visible { opacity: 1; }
+#labels .recolor:hover { background: var(--panel); }
 #labels button span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dot { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--quiet); }
 .tags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
@@ -73,7 +78,7 @@ ul { list-style: none; margin: 0; padding: 0; }
 .row:hover .quick, .row:has(:focus-visible) .quick { display: flex; }
 .quick button { border: 0; background: none; padding: 5px; line-height: 0; }
 .quick button:hover { background: var(--panel); }
-.quick svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round; }
+.quick svg, .recolor svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round; }
 .star { border: 0; background: none; padding: 0; line-height: 1.3; color: var(--quiet); }
 .star.on { color: var(--star); }
 
@@ -136,12 +141,18 @@ dialog::backdrop { background: #0007; }
 dialog h2 { margin: 0 0 10px; font-size: 18px; }
 #help dl { display: grid; grid-template-columns: auto auto auto auto; gap: 6px 16px; margin: 0 0 16px; }
 #help dd { margin: 0; }
+#color-menu h2 { overflow-wrap: anywhere; }
+#color-menu { max-width: 440px; }
+.swatches { display: grid; grid-template-columns: repeat(10, 30px); gap: 6px; }
+.swatch { height: 30px; padding: 0; border-color: transparent; }
+.swatch:hover { filter: brightness(.93); }
+.swatch[aria-pressed=true] { outline: 2px solid var(--text); outline-offset: 1px; }
 #label-menu { width: 340px; }
 #label-menu input[type=search] { width: 100%; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
 #label-menu ul { max-height: 45vh; overflow-y: auto; margin: 10px 0; }
 #label-menu label { display: flex; gap: 8px; align-items: center; padding: 5px 4px; border-radius: 4px; cursor: pointer; overflow-wrap: anywhere; }
 #label-menu label:hover { background: var(--hover); }
-#label-menu footer { display: flex; gap: 8px; }
+#label-menu footer, #color-menu footer { display: flex; gap: 8px; }
 kbd { background: var(--hover); border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; font: 12px ui-monospace, Consolas, monospace; }
 
 @media (max-width: 960px) {
