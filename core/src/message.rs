@@ -45,6 +45,9 @@ pub struct Message {
     pub subject: String,
     pub snippet: String,
     pub attachments: Vec<Attachment>,
+    /// Gmail confirmed that the mail really comes from `from`.
+    #[serde(skip)]
+    pub confirmed: bool,
     #[serde(skip)]
     pub message_id: Option<String>,
     #[serde(skip)]
@@ -244,12 +247,14 @@ pub fn parse_message(v: &Value) -> Message {
                 .is_some_and(|cid| html.contains(&format!("cid:{cid}")));
     }
 
+    let from = addresses(payload, "From").into_iter().next();
     Message {
+        confirmed: from.as_ref().is_some_and(|f| is_confirmed(header(payload, "Authentication-Results"), &f.email)),
         id: text_of(v, "id").into(),
         thread_id: text_of(v, "threadId").into(),
         labels: labels(v),
         date_ms: date_ms(v),
-        from: addresses(payload, "From").into_iter().next(),
+        from,
         reply_to: addresses(payload, "Reply-To"),
         to: addresses(payload, "To"),
         cc: addresses(payload, "Cc"),
@@ -263,6 +268,33 @@ pub fn parse_message(v: &Value) -> Message {
         html,
         text,
     }
+}
+
+/// Anyone can write any sender in a mail. Gmail puts what it checked in the first
+/// `Authentication-Results`; further ones may come from the sender.
+fn is_confirmed(results: Option<&str>, email: &str) -> bool {
+    let Some(domain) = email.rsplit_once('@').map(|(_, d)| d.to_ascii_lowercase()) else { return false };
+    // Comments and quoted text can hold what the sender wrote.
+    let (mut depth, mut quoted, mut plain) = (0u32, false, String::new());
+    for c in results.unwrap_or("").chars() {
+        match c {
+            '"' => quoted = !quoted,
+            '(' if !quoted => depth += 1,
+            ')' if !quoted => depth = depth.saturating_sub(1),
+            _ if !quoted && depth == 0 => plain.push(c.to_ascii_lowercase()),
+            _ => {}
+        }
+    }
+    let mut parts = plain.split(';').map(|p| p.split_whitespace().collect::<Vec<_>>());
+    if parts.next().is_none_or(|p| p != ["mx.google.com"]) {
+        return false;
+    }
+    let (from, signer) = (format!("header.from={domain}"), format!("header.i=@{domain}"));
+    parts.any(|p| match p.first() {
+        Some(&"dmarc=pass") => p.contains(&from.as_str()),
+        Some(&"dkim=pass") => p.contains(&signer.as_str()),
+        _ => false,
+    })
 }
 
 enum Body {
@@ -546,5 +578,24 @@ mod tests {
         let v = json!({"id": "t", "messages": [msg("2", "me@x.com", json!(["DRAFT"]))]});
         let s = parse_summary(&v, false).unwrap();
         assert_eq!((s.message_count, s.only_draft, s.last_message_id.as_str()), (1, true, "2"));
+    }
+
+    #[test]
+    fn only_gmails_own_check_confirms_a_sender() {
+        let ok = |h: &str| is_confirmed(Some(h), "News@Shop.example");
+        assert!(ok("mx.google.com; dkim=pass header.i=@mailer.test header.s=a; spf=pass (google.com: x) smtp.mailfrom=b@mailer.test; dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=shop.example"));
+        assert!(ok("mx.google.com; dkim=pass header.i=@shop.example header.s=a header.b=x"));
+        for bad in [
+            "",
+            "mx.google.com; dmarc=fail (p=NONE) header.from=shop.example",
+            "mx.google.com; dkim=pass header.i=@evil.test; dmarc=pass header.from=evil.test",
+            "evil.test; dmarc=pass header.from=shop.example",
+            "mx.google.com; spf=pass (dmarc=pass; dmarc=pass header.from=shop.example) smtp.mailfrom=x@evil.test",
+            "mx.google.com; spf=pass smtp.mailfrom=\"; dmarc=pass header.from=shop.example;\"@evil.test",
+            "mx.google.com; spf=pass smtp.mailfrom=x@shop.example",
+        ] {
+            assert!(!ok(bad), "{bad}");
+        }
+        assert!(!is_confirmed(None, "a@b.c"));
     }
 }

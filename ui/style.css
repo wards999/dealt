@@ -332,6 +332,7 @@ body:has(.working) #toasts { top: 10px; bottom: auto; left: 50%; translate: -50%
 #thread-labels { margin-top: 14px; }
 #thread-labels:empty { display: none; }
 .empty { height: 100%; display: grid; place-items: center; color: var(--quiet); }
+.pictures { margin: 8px 2px; font-size: 13px; }
 .notice { background: var(--active); border-radius: 18px; padding: 9px 16px; margin: 8px 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .message { background: var(--panel); border-radius: 26px; margin-bottom: 8px; overflow: hidden; scroll-margin-top: 80px; }
 .message.mine { margin-left: 48px; background: color-mix(in srgb, var(--who) 24%, var(--panel)); }

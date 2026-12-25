@@ -168,9 +168,16 @@ On macOS: `cargo test`. Nothing in the tests contacts Google.
 
 **Email is treated as hostile.** Scripts, forms and frames are removed. What is
 left is shown in a sandboxed frame that cannot run scripts, under a policy that
-blocks all network access. Remote images stay blocked until you allow them for
-that message; the app then fetches them itself, without cookies. Links open in
-your browser.
+blocks all network access. Links open in your browser.
+
+**Pictures on the sender's server** stay blocked until you allow them, for one
+message or always for that sender. The app then fetches them itself, without
+cookies, but the sender can see that you opened the mail and your internet address.
+**Always** counts only when Gmail confirmed that the mail really comes from that
+sender, and never in Spam. It is kept in `sorting.json` as a hashed address.
+Hidden trackers are left out even then: images too small to see, hidden ones, and
+the addresses of some well-known tracking services. A normal picture can track too,
+and that cannot be told from the mail.
 
 **Permission.** The app asks for one scope, `gmail.modify`: read, send, label,
 archive and trash. It cannot delete mail permanently.

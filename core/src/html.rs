@@ -128,7 +128,10 @@ fn defuse_style_blocks(html: &str) -> String {
 pub struct Rendered {
     /// A whole page for the sandboxed frame.
     pub document: String,
-    pub blocked_images: usize,
+    /// Remote images, without the trackers. Shown or blocked all together.
+    pub remote_images: usize,
+    /// Left out for good, whether the rest is shown or not.
+    pub trackers: usize,
 }
 
 /// Builds the page for the reading pane. `image_base` is where the app serves
@@ -139,14 +142,29 @@ pub fn render(
     allow_remote: bool,
     register: impl Fn(ImageRef) -> Option<String> + Send + Sync + 'static,
 ) -> Rendered {
-    let blocked = Arc::new(Mutex::new(HashSet::new()));
-    let seen = blocked.clone();
-    let body = clean(raw, Purpose::Display, move |image| {
-        if let (ImageRef::Remote(url), false) = (&image, allow_remote) {
-            seen.lock().unwrap().insert(url.clone());
+    // Whether an image is a tracker shows only once its tag is complete, so
+    // remote addresses are set aside until the mail is clean.
+    let register = Arc::new(register);
+    let addresses = Arc::new(Mutex::new(Vec::new()));
+    let (found, inline) = (addresses.clone(), register.clone());
+    let body = clean(raw, Purpose::Display, move |image| match image {
+        ImageRef::Remote(url) => {
+            let mut found = found.lock().unwrap();
+            found.push(url);
+            Some(format!("{SET_ASIDE}{}", found.len() - 1))
+        }
+        image => inline(image),
+    });
+    let addresses = std::mem::take(&mut *addresses.lock().unwrap());
+    let (mut shown, mut trackers) = (HashSet::new(), HashSet::new());
+    let body = place_images(&body, |tag, n| {
+        let url = addresses.get(n)?;
+        if is_tracker(tag, url) {
+            trackers.insert(url);
             return None;
         }
-        register(image)
+        shown.insert(url);
+        Some(allow_remote.then(|| register(ImageRef::Remote(url.clone()))).flatten())
     });
     let document = format!(
         "<!doctype html><html><head><meta charset=\"utf-8\">\
@@ -159,8 +177,86 @@ pub fn render(
          blockquote{{margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex}}</style>\
          </head><body>{body}</body></html>"
     );
-    let blocked_images = blocked.lock().unwrap().len();
-    Rendered { document, blocked_images }
+    Rendered { document, remote_images: shown.len(), trackers: trackers.len() }
+}
+
+/// Stands in for a remote address. Mail cannot write it itself: the cleaner
+/// refuses its scheme, and the frame could not load it.
+const SET_ASIDE: &str = "remote:";
+
+/// Gives every image set aside the address `decide` returns for its tag and
+/// number: `None` takes the whole image out, `Some(None)` only its address.
+fn place_images(html: &str, mut decide: impl FnMut(&str, usize) -> Option<Option<String>>) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(start) = rest.find("<img") {
+        let end = (start + 1 + tag_end(&rest[start + 1..]) + 1).min(rest.len());
+        let tag = &rest[start..end];
+        out.push_str(&rest[..start]);
+        let number = attribute(tag, "src").and_then(|s| s.strip_prefix(SET_ASIDE)?.parse().ok());
+        match number {
+            None => out.push_str(tag),
+            Some(n) => {
+                if let Some(address) = decide(tag, n) {
+                    let new = address.map(|a| format!(" src=\"{a}\"")).unwrap_or_default();
+                    out.push_str(&tag.replace(&format!(" src=\"{SET_ASIDE}{n}\""), &new));
+                }
+            }
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Of a tag the cleaner wrote, which has no bare quotes inside values.
+fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let start = format!(" {name}=\"");
+    let value = &tag[tag.find(&start)? + start.len()..];
+    value.split('"').next()
+}
+
+/// Whether an image is only there to report that the mail was opened: too
+/// small to see, hidden, or from an address known for nothing else. An
+/// ordinary picture can report it too, and nothing in the mail shows that.
+fn is_tracker(tag: &str, url: &str) -> bool {
+    const TINY: f32 = 3.0;
+    let style: String =
+        attribute(tag, "style").unwrap_or("").to_ascii_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
+    let css = |name: &str| style.split(';').rev().find_map(|d| d.strip_prefix(name)?.strip_prefix(':')).map(|v| v.trim_end_matches("!important"));
+    // A length in pixels; other units say nothing certain about the size.
+    let pixels = |v: &str| v.trim().trim_end_matches("px").parse::<f32>().ok();
+    let size = |name: &str| css(name).and_then(pixels).or_else(|| attribute(tag, name).and_then(pixels));
+    let (width, height) = (size("width"), size("height"));
+    let tiny = width.is_some_and(|w| w <= TINY) && height.is_some_and(|h| h <= TINY);
+    let gone = [width, height, css("max-width").and_then(pixels), css("max-height").and_then(pixels), css("opacity").and_then(pixels)]
+        .iter()
+        .any(|v| v.is_some_and(|v| v <= 0.0));
+    tiny || gone || css("display") == Some("none") || css("visibility") == Some("hidden") || is_tracking_address(url)
+}
+
+/// Addresses that mailing services use to count opened mail. Hosts match with
+/// everything below them; an empty host is any, for services that run under
+/// the sender's own name.
+fn is_tracking_address(url: &str) -> bool {
+    const KNOWN: [(&str, &str); 9] = [
+        ("", "/wf/open"),                      // SendGrid
+        ("list-manage.com", "/track/open.php"), // Mailchimp
+        ("mandrillapp.com", "/track/open.php"),
+        ("awstrack.me", "/i0/"),               // Amazon SES
+        ("pstmrk.it", "/open"),                // Postmark
+        ("google-analytics.com", "/"),
+        ("facebook.com", "/tr"),
+        ("emltrk.com", "/"),                   // Litmus
+        ("mailtrack.io", "/trace/"),
+    ];
+    let Ok(url) = url::Url::parse(url) else { return false };
+    let (host, path) = (url.host_str().unwrap_or("").to_ascii_lowercase(), url.path().to_ascii_lowercase());
+    KNOWN.iter().any(|(h, p)| {
+        let below = |rest: &str| rest.is_empty() || p.ends_with('/') || rest.starts_with('/');
+        (h.is_empty() || host == *h || host.strip_suffix(h).is_some_and(|r| r.ends_with('.')))
+            && path.strip_prefix(p).is_some_and(below)
+    })
 }
 
 /// What [`from_text`] starts with.
@@ -442,14 +538,58 @@ mod tests {
             ImageRef::Inline(cid) => format!("{BASE}{cid}"),
         });
         let blocked = render(raw, BASE, false, register);
-        assert_eq!(blocked.blocked_images, 1);
+        assert_eq!((blocked.remote_images, blocked.trackers), (1, 0));
         assert!(!blocked.document.contains("t.test"));
         assert!(blocked.document.contains("mailimg://localhost/logo"));
 
         let allowed = render(raw, BASE, true, register);
-        assert_eq!(allowed.blocked_images, 0);
+        assert!(!blocked.document.contains(SET_ASIDE) && !allowed.document.contains(SET_ASIDE));
         assert!(allowed.document.contains("mailimg://localhost/1"));
         assert!(!allowed.document.contains("t.test"), "the page never sees the real address");
+    }
+
+    #[test]
+    fn hidden_trackers_are_never_loaded() {
+        // What the page would load, with everything allowed.
+        let loads = |raw: &str| {
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let seen = asked.clone();
+            let page = render(raw, BASE, true, move |i| {
+                seen.lock().unwrap().push(i);
+                Some(format!("{BASE}1"))
+            });
+            let n = asked.lock().unwrap().len();
+            assert!(!page.document.contains(SET_ASIDE), "{raw}");
+            (n, page.remote_images, page.trackers)
+        };
+        for tracker in [
+            "<img src='https://a.test/x' width=1 height=1>",
+            "<img width='1' height='1' alt='a > b' src=\"https://a.test/x\">",
+            "<IMG SRC=https://a.test/x WIDTH=0>",
+            "<img src='https://a.test/x' style='WIDTH: 1px; height:1px !important'>",
+            "<img src='https://a.test/x' width=600 height=200 style='display: none'>",
+            "<img src='https://a.test/x' style='opacity:0'><!-- -->",
+            "<img src='https://a.test/x' style='max-height:0;visibility:visible'>",
+            "<img src='https://u1.ct.sendgrid.net/wf/open?upn=abc'>",
+            "<img src='https://shop.us2.list-manage.com/track/open.php?u=1'>",
+            "<img src='https://x.r.us-east-1.awstrack.me/I0/abc'>",
+        ] {
+            assert_eq!(loads(tracker), (0, 0, 1), "{tracker}");
+        }
+        for picture in [
+            "<img src='https://a.test/hero.jpg'>",
+            "<img src='https://a.test/hero.jpg' width=560 height=160>",
+            "<img src='https://a.test/line.png' width=600 height=1>",
+            "<img src='https://a.test/hero.jpg' width='100%' style='height:auto;opacity:1'>",
+            "<img src='https://a.test/a.jpg' alt=' width=\"1\" height=\"1\"'>",
+            "<img src='https://a.test/wf/opening.jpg'>",
+            "<img src='https://notlist-manage.com/track/open.php'>",
+            "<img src='https://www.facebook.com/travel.jpg'>",
+        ] {
+            assert_eq!(loads(picture), (1, 1, 0), "{picture}");
+        }
+        assert_eq!(loads("<style>x{} <img src=\"remote:0\" y=\"</style><img src='https://a.test/x' width=1 height=1>").0, 0);
+        assert_eq!(loads("<img src='remote:0'>").0, 0);
     }
 
     #[test]

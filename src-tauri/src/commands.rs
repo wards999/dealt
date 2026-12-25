@@ -291,7 +291,14 @@ pub async fn open_thread(app: Shared<'_>, mailbox: usize, id: String, in_trash: 
 #[derive(Serialize)]
 pub struct Body {
     document: String,
-    blocked_images: usize,
+    remote_images: usize,
+    trackers: usize,
+    /// Whether the remote images are in the document.
+    shown: bool,
+    /// The user chose to always see this sender's images.
+    always: bool,
+    /// That choice counts for this message.
+    trusted: bool,
     /// Pictures that came with the message: their address and attachment.
     photos: Vec<(String, String)>,
 }
@@ -310,14 +317,27 @@ fn render(app: &Arc<App>, client: &Arc<Client>, m: Arc<mailcore::message::Messag
         Some(url)
     });
     let photos = std::mem::take(&mut *photos.lock().unwrap());
-    Body { document: page.document, blocked_images: page.blocked_images, photos }
+    Body { document: page.document, remote_images: page.remote_images, trackers: page.trackers, shown: allow, always: false, trusted: false, photos }
 }
 
 #[tauri::command]
-pub async fn message_body(app: Shared<'_>, mailbox: usize, id: String, allow_images: bool) -> Result<Body> {
+pub async fn message_body(app: Shared<'_>, handle: AppHandle, mailbox: usize, id: String, allow_images: bool) -> Result<Body> {
     let client = app.client(mailbox)?;
     let (m, raw) = check(&app, client.body(&id).await)?;
-    Ok(render(&app, &client, m, &raw, allow_images))
+    let always = match &m.from {
+        Some(from) => with_choices(&app, &handle, |c| Ok(c.wants_pictures(&from.email)))?,
+        None => false,
+    };
+    // A forged sender or spam does not profit from the choice.
+    let trusted = m.confirmed && !m.has_label("SPAM");
+    let page = render(&app, &client, m, &raw, allow_images || (always && trusted));
+    Ok(Body { always, trusted, ..page })
+}
+
+/// Shows a sender's remote images from now on without asking, or no longer.
+#[tauri::command]
+pub async fn sender_images(app: Shared<'_>, handle: AppHandle, email: String, always: bool) -> Result<()> {
+    change_choices(&app, &handle, |c| c.set_pictures(&email, always))
 }
 
 #[tauri::command]

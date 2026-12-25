@@ -46,6 +46,7 @@ fn main() {
             commands::announce,
             commands::open_thread,
             commands::message_body,
+            commands::sender_images,
             commands::quoted_body,
             commands::act,
             commands::save_attachment,

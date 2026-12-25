@@ -1250,12 +1250,30 @@ async function showBody(m, place, allowImages) {
     place.replaceChildren(h("p", { class: "error" }, errorText(e)), button("Try again", () => showBody(m, place, allowImages)));
     return;
   }
-  const n = body.blocked_images;
   const mail = h("div", { class: "mail" });
   mail.append(mailFrame(body.document, { onKey: keys, onReady: (doc, fit) => { asPlain(doc, mail); foldQuote(doc, mail, fit); clickablePhotos(doc, m, body.photos); } }));
-  place.replaceChildren(...(n ? [h("div", { class: "notice" },
-    h("span", {}, n === 1 ? "1 remote image blocked. Showing it can tell the sender you opened this." : `${n} remote images blocked. Showing them can tell the sender you opened this.`),
-    button("Show images", () => showBody(m, place, true)))] : []), mail);
+  place.replaceChildren(...imageNotice(m, body, (allow) => showBody(m, place, allow)), mail);
+}
+
+/** Says what became of the pictures on the sender's server. */
+function imageNotice(m, body, again) {
+  const n = body.remote_images;
+  const left = body.trackers ? `${body.trackers === 1 ? "1 hidden tracker" : `${body.trackers} hidden trackers`} left out.` : "";
+  const always = async (on) => {
+    try { await invoke("sender_images", { email: m.from.email, always: on }); } catch (e) { return failed(e); }
+    again(false);
+  };
+  if (!n || body.shown) {
+    if (!left && !(n && body.always)) return [];
+    const stop = n && body.always && body.trusted;
+    return [h("p", { class: "quiet pictures" }, [stop && `Pictures from ${m.from.email} always show.`, left].filter(Boolean).join(" "),
+      ...(stop ? [" ", h("button", { type: "button", class: "link", onclick: () => always(false) }, "Stop")] : []))];
+  }
+  const why = body.always && !body.trusted ? `This may not really be from ${m.from.email}, so its pictures are blocked.`
+    : `${n === 1 ? "1 picture" : `${n} pictures`} blocked. Showing ${n === 1 ? "it" : "them"} can tell the sender you opened this.`;
+  return [h("div", { class: "notice" }, h("span", {}, [why, left].filter(Boolean).join(" ")),
+    button("Show pictures", () => again(true)),
+    ...(body.trusted && !body.always ? [button("Always show from this sender", () => always(true))] : []))];
 }
 
 /** Mail without a design of its own takes on the app's colors. */
