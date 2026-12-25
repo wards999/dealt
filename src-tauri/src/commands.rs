@@ -127,7 +127,7 @@ pub async fn choose_client_file(window: WebviewWindow) -> Result<bool> {
 pub async fn sign_in(app: Shared<'_>, window: WebviewWindow) -> Result<Status> {
     let config = keychain::client()?.ok_or_else(|| Error::invalid("Choose the client file from Google first"))?;
     let http = http_client()?;
-    let attempt = SignIn::start().await?;
+    let attempt = SignIn::start(&auth::GOOGLE).await?;
     open::that_detached(attempt.url(&config)).map_err(|e| Error::invalid(format!("Could not open the browser: {e}")))?;
     let tokens = tokio::select! {
         tokens = attempt.finish(&http, auth::TOKEN_URL, &config, SIGN_IN_LIMIT) => tokens?,

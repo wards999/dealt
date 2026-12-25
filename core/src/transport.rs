@@ -104,7 +104,7 @@ impl GmailTransport {
                 return Ok(token.clone());
             }
         }
-        let fresh = auth::refresh(&self.http, &self.endpoints.token, &self.config, &self.refresh_token).await?;
+        let fresh = auth::refresh(&auth::GOOGLE, &self.http, &self.endpoints.token, &self.config, &self.refresh_token).await?;
         *access = Some((fresh.access_token.clone(), fresh.expires));
         Ok(fresh.access_token)
     }

@@ -14,6 +14,7 @@ pub mod images;
 pub mod message;
 pub mod mock;
 pub mod outbox;
+pub mod outlook;
 pub mod transport;
 pub mod triage;
 

@@ -2011,6 +2011,7 @@ dependencies = [
  "linkify",
  "mail-builder",
  "mail-parser",
+ "open",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
