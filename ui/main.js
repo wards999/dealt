@@ -369,7 +369,7 @@ function who(t) {
 const marks = (t) => [open?.thread.id === t.id && "open", threads[cursor]?.id === t.id && "cursor", checked.has(t.id) && "checked"].filter(Boolean);
 
 const quickActions = (t) => h("span", { class: "quick" }, ...actionsFor([t]).map((a) =>
-  h("button", { type: "button", title: a.name, "aria-label": a.name, onclick: (e) => { e.stopPropagation(); a.run([t.id]); } }, icon(a.icon))));
+  h("button", { type: "button", "aria-label": a.name, onclick: (e) => { e.stopPropagation(); a.run([t.id]); } }, icon(a.icon))));
 
 /** Whose color a conversation has: the last person in it who is not the user. */
 function personOf(t) {
@@ -416,7 +416,8 @@ function drawList(note) {
   $("list-note").textContent = atCalendar() ? calendar.note : note ?? (threads.length || next || atHome() ? "" : search ? "Nothing found" : "Nothing here");
   const n = checked.size;
   $("bulk").hidden = !n;
-  if (n) $("bulk").replaceChildren(h("span", {}, `${n} selected`), ...actionButtons(), button("Clear", () => { checked.clear(); drawList(); }));
+  if (n) $("bulk").replaceChildren(h("span", {}, `${n} selected`), ...actionsFor(targets().map(row).filter(Boolean)).map((a) =>
+    h("button", { type: "button", class: "colored", title: a.key ? `${a.name} (${a.key})` : null, onclick: () => a.run(targets()) }, icon(a.icon), h("span", {}, a.name))), button("Clear", () => { checked.clear(); drawList(); }));
 }
 
 const button = (label, run, key) => h("button", { type: "button", title: key ? `${label} (${key})` : null, onclick: run }, label);
@@ -444,8 +445,6 @@ function actionsFor(chosen) {
     home && chosen.length === 1 && { name: "Sort…", icon: "move", run: ([id]) => chooseSorting(row(id)) },
   ].filter(Boolean);
 }
-
-const actionButtons = () => actionsFor(targets().map(row).filter(Boolean)).map((a) => button(a.name, () => a.run(targets()), a.key));
 
 /** Takes rows out of the list, keeping the cursor on its conversation. */
 function dropRows(ids) {
@@ -1137,8 +1136,9 @@ const fetchThread = (t) => ask(t.mailbox, "open_thread", { id: t.id, inTrash: in
 
 function drawThreadBar() {
   const bar = $("thread").querySelector(".bar");
-  bar?.replaceChildren(button("Back", leaveThread, "u"), ...(checked.size ? [] : actionsFor(targets().map(row).filter(Boolean)).map((a) =>
-    h("button", { type: "button", class: "tool", title: a.key ? `${a.name} (${a.key})` : a.name, onclick: () => a.run(targets()) }, icon(a.icon), h("span", { class: "sr" }, a.name)))));
+  const actions = checked.size ? [] : actionsFor(targets().map(row).filter(Boolean));
+  bar?.replaceChildren(...[{ name: "Back", icon: "previous", key: "u", run: leaveThread }, ...actions].map((a) =>
+    h("button", { type: "button", class: "tool", title: a.key ? `${a.name} (${a.key})` : a.name, onclick: () => a.run(targets()) }, icon(a.icon), h("span", {}, a.name))));
 }
 
 function showNewMessageNotice(summary) {

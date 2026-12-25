@@ -1,4 +1,4 @@
-/* Color belongs to people: everything else is ink on a neutral ground. */
+/* Color belongs to people and to what can be done with a mail; the rest is ink on a neutral ground. */
 @property --who { syntax: "<color>"; inherits: true; initial-value: #5b7cff; }
 :root {
   color-scheme: light dark;
@@ -119,11 +119,23 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: roun
 .row .date { color: var(--quiet); font-size: 12px; padding-left: 8px; font-variant-numeric: tabular-nums; }
 .row.unread :is(.who, .subject, .date) { font-weight: 700; color: var(--text); }
 .row.unread .who::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 7px; vertical-align: middle; }
-.quick { display: none; position: absolute; top: 5px; right: 8px; gap: 1px; padding: 3px; background: var(--accent); color: var(--on-accent); border-radius: 99px; }
+.quick { display: none; position: absolute; top: 5px; right: 8px; gap: 1px; padding: 3px; background: var(--panel); border-radius: 99px; box-shadow: 0 0 0 1px var(--line), 0 6px 18px #0003; }
 .row:hover .quick, .row:has(:focus-visible) .quick, .tile:hover .quick, .tile:has(:focus-visible) .quick { display: flex; animation: pop .2s var(--spring); }
-.quick button { border: 0; background: none; padding: 6px; line-height: 0; }
-.quick button:hover { background: color-mix(in srgb, var(--on-accent) 22%, transparent); }
-.quick svg, .recolor svg { width: 17px; height: 17px; }
+.quick button { position: relative; border: 0; background: none; padding: 2px; line-height: 0; }
+.quick button:is(:hover, :focus-visible)::after { content: attr(aria-label); position: absolute; z-index: 3; top: calc(100% + 5px); right: 0; padding: 4px 10px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 600; line-height: 1.4; white-space: nowrap; pointer-events: none; }
+.recolor svg { width: 17px; height: 17px; }
+
+/* Each action has one color everywhere, bright enough for a dark icon. */
+:is(.quick, .bar, .do, .colored, #palette li) svg { flex: none; width: 28px; height: 28px; padding: 6px; border-radius: 50%; background: var(--tint, var(--active)); color: var(--ink); transition: scale .15s var(--spring); }
+:is(.quick button, .bar .tool, .do, .colored):hover svg { scale: 1.1; }
+[data-icon=archive], [data-icon=inbox] { --tint: #5fe08a; }
+[data-icon=trash] { --tint: #ff8a7a; }
+[data-icon=read], [data-icon=unread] { --tint: #6fb4ff; }
+[data-icon=label] { --tint: #c3a5ff; }
+[data-icon=folder] { --tint: #ffb04d; }
+[data-icon=check], [data-icon=sent] { --tint: #35d9c0; }
+[data-icon=move] { --tint: #ff86c8; }
+[data-icon=previous], [data-icon=next] { --tint: #ffd43b; }
 .star { border: 0; background: none; padding: 0; line-height: 1.4; color: var(--quiet); }
 .star.on { color: var(--star); }
 .draft { color: var(--error); font-weight: 400; }
@@ -149,7 +161,6 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: roun
 .tile.reply { background: var(--c); color: var(--ink); min-height: 230px; }
 .tile.reply > .top .avatar { background: var(--ink); color: var(--c); }
 .tile.reply .answer:hover { background: #000; }
-.tile.reply .quick { background: var(--ink); color: #fff; }
 .tile.reply :focus-visible { outline-color: var(--ink); }
 .tile.waiting { box-shadow: inset 0 0 0 2px var(--c); background: color-mix(in srgb, var(--c) 9%, var(--panel)); }
 .tile.waiting .ask { font-size: 21px; margin: 16px 0 20px; }
@@ -273,7 +284,6 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: roun
 .working #dock { padding-bottom: 16px; }
 .working #dock:not(:has(#compose)) { display: none; }
 .working #thread .bar { display: none; }
-.working .hero { padding-top: 26px; }
 .working #thread { overflow-x: hidden; }
 /* In the free middle of the top line; clicks go through to what is under it. */
 body:has(.working) #toasts { top: 10px; bottom: auto; left: 50%; translate: -50% 0; width: min(560px, 60vw); pointer-events: none; }
@@ -298,14 +308,14 @@ body:has(.working) #toasts { top: 10px; bottom: auto; left: 50%; translate: -50%
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips button { display: flex; align-items: center; gap: 8px; max-width: 220px; padding: 7px 10px 7px 13px; }
 .chips .into { font-weight: 650; }
-.chips .into svg { width: 17px; height: 17px; }
+button.colored { display: flex; align-items: center; gap: 8px; padding: 4px 14px 4px 5px; }
+.colored svg { width: 24px; height: 24px; padding: 5px; }
 .chips span:not(.dot) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chips button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
 #deck kbd { font-size: 11px; background: color-mix(in srgb, currentColor 13%, transparent); }
 .dos { display: flex; gap: 8px; }
 .do { flex: 1 0 auto; white-space: nowrap; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 12px 10px; border-radius: 20px; font-size: 16px; font-weight: 650; }
 .do.back { flex-grow: 0; padding: 12px 18px; }
-.do svg { width: 20px; height: 20px; }
 @media (max-width: 860px) { .do kbd { display: none; } }
 .do.keep { background: var(--accent); color: var(--on-accent); }
 .do.keep:hover { background: color-mix(in srgb, var(--accent) 84%, var(--panel)); }
@@ -320,14 +330,12 @@ body:has(.working) #toasts { top: 10px; bottom: auto; left: 50%; translate: -50%
 
 #thread-pane { min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 #thread { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 10px 12px 30px; outline: none; }
-#thread .bar { position: sticky; top: 14px; z-index: 2; display: flex; width: fit-content; gap: 2px; margin: 0 0 -46px 14px; translate: 0 14px; padding: 5px; background: var(--ink); color: #fff; border-radius: 99px; box-shadow: 0 0 0 1px #ffffff2b; }
+#thread .bar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 2px; margin-bottom: 10px; padding: 6px; background: var(--panel); border-radius: 24px; box-shadow: 0 0 0 1px var(--line), 0 8px 24px #0002; }
 #thread .bar:empty { visibility: hidden; }
-#thread .bar button { border: 0; background: none; }
-#thread .bar button:hover { background: #ffffff2b; }
-#thread .bar button:focus-visible { outline-color: #fff; }
-#thread .bar .tool { padding: 9px; color: inherit; }
-#thread .bar .tool svg { width: 18px; height: 18px; }
-.hero { background: var(--who); color: var(--ink); border-radius: 30px; padding: 88px 26px 24px; margin-bottom: 12px; view-transition-name: focus; }
+#thread .bar .tool { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 7px; border: 0; border-radius: 18px; background: none; font-size: 12px; font-weight: 600; line-height: 1.3; white-space: nowrap; }
+#thread .bar .tool:hover { background: var(--hover); }
+#thread .bar .tool svg { width: 32px; height: 32px; padding: 7px; }
+.hero { background: var(--who); color: var(--ink); border-radius: 30px; padding: 26px 26px 24px; margin-bottom: 12px; view-transition-name: focus; }
 .hero h2 { font: 640 clamp(28px, 3.6vw, 56px)/.98 var(--display); letter-spacing: -.045em; margin: 0; overflow-wrap: anywhere; text-wrap: balance; }
 #thread-labels { margin-top: 14px; }
 #thread-labels:empty { display: none; }
@@ -455,7 +463,7 @@ kbd { background: var(--active); border-radius: 7px; padding: 2px 7px; font: 12p
 #palette li[aria-selected=true] { background: var(--accent); color: var(--on-accent); }
 #palette li > span:not(.dot, .avatar) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #palette li small { flex: none; font-size: 12px; opacity: .7; }
-#palette li svg { flex: none; width: 18px; height: 18px; }
+#palette li svg { margin: 0 -5px; }
 #palette li .avatar { width: 26px; height: 26px; font-size: 9px; margin: 0 -4px; }
 
 /* Kept to the sidebar, so that it never covers mail. */

@@ -73,7 +73,7 @@ export function icon(name) {
     for (const [key, value] of Object.entries(props)) el.setAttribute(key, value);
     return el;
   };
-  const svg = make("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" });
+  const svg = make("svg", { viewBox: "0 0 16 16", "aria-hidden": "true", "data-icon": name });
   svg.append(make("path", { d: ICONS[name] }));
   return svg;
 }

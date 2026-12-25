@@ -264,7 +264,7 @@ function draw() {
       big("Leave unread", "unread", "Shift+U", () => decide("mark_unread")),
       h("button", { type: "button", class: "do back", onclick: previous, disabled: passed(w) && !w.busy ? null : "", title: "Previous (←)", "aria-label": "Previous" }, icon("previous")),
       big("Next", "next", "→", () => decide("keep"), "keep")),
-    h("div", { class: "chips" }, use.canMove() ? h("button", { type: "button", class: "into", onclick: () => use.chooseMove([w.now]), title: `Move to a ${use.words().place}, out of the inbox (v)` }, icon("folder"), "Move to…", h("kbd", {}, "V")) : null, ...chips.map((l, i) => l && h("button", { type: "button", "aria-pressed": String(t.labels.includes(l.id)), title: `${l.name} (${i + 1})`,
+    h("div", { class: "chips" }, use.canMove() ? h("button", { type: "button", class: "into colored", onclick: () => use.chooseMove([w.now]), title: `Move to a ${use.words().place}, out of the inbox (v)` }, icon("folder"), "Move to…", h("kbd", {}, "V")) : null, ...chips.map((l, i) => l && h("button", { type: "button", "aria-pressed": String(t.labels.includes(l.id)), title: `${l.name} (${i + 1})`,
       onclick: () => toggleLabel(l.id) }, use.dot(l), h("span", {}, l.name), h("kbd", {}, String(i + 1)))),
     h("button", { type: "button", onclick: use.chooseLabels, title: `All ${use.words().stickers}, or a new one (l)` }, `More ${use.words().stickers}`, h("kbd", {}, "L"))));
   // In the subject's own box, so that the subject does not move down for it.
