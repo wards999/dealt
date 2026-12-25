@@ -40,6 +40,10 @@ sidebar. Tick several first to drag them together.
 In a wide window, **Work through** shows the next mails at the right and the ones you dealt
 with at the left. Click one to go to it; what you did with it is undone first.
 
+Gmail allows an app 6,000 units a minute, and opening a mail costs 60 to 120. The app
+counts along and waits for a moment when that runs out; opening mail goes before
+filling lists.
+
 ## Week
 
 **Week** shows the last 7 days side by side with the mail of each: strong colors

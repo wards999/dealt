@@ -122,6 +122,10 @@ pub struct Client {
 struct Memory {
     /// By thread and view; valid while Gmail reports the same history ID.
     summaries: HashMap<(String, bool), (String, Option<ThreadSummary>)>,
+    /// Held while a summary is read, so that two lists do not both pay for it.
+    reading: HashMap<(String, bool), Arc<tokio::sync::Mutex<()>>>,
+    /// The message of conversations that have only one, by thread.
+    single: HashMap<String, String>,
     messages: HashMap<String, Arc<Message>>,
     order: VecDeque<String>,
     files: HashMap<(String, String), Arc<Vec<u8>>>,
@@ -303,6 +307,8 @@ impl Client {
         let thread = id(listed["id"].as_str().unwrap_or(""))?.to_string();
         let history = listed["historyId"].as_str().unwrap_or("").to_string();
         let key = (thread, in_trash);
+        let reading = self.memory.lock().unwrap().reading.entry(key.clone()).or_default().clone();
+        let _alone = reading.lock().await;
         if !history.is_empty() {
             if let Some((seen, summary)) = self.memory.lock().unwrap().summaries.get(&key) {
                 if *seen == history {
@@ -320,7 +326,13 @@ impl Client {
         let mut memory = self.memory.lock().unwrap();
         if memory.summaries.len() >= KEEP_SUMMARIES {
             memory.summaries.clear();
+            memory.reading.clear();
+            memory.single.clear();
         }
+        match full["messages"].as_array().map(Vec::as_slice) {
+            Some([only]) => memory.single.insert(key.0.clone(), only["id"].as_str().unwrap_or("").into()),
+            _ => memory.single.remove(&key.0),
+        };
         memory.summaries.insert(key, (history, summary.clone()));
         Ok(summary)
     }
@@ -363,7 +375,15 @@ impl Client {
 
     pub async fn thread(&self, thread_id: &str, in_trash: bool) -> Result<Thread> {
         let path = format!("threads/{}", id(thread_id)?);
-        let v = self.get(path, vec![("format", "full".into())]).await?;
+        // Reading one message costs half of reading a conversation.
+        let single = self.memory.lock().unwrap().single.get(thread_id).cloned();
+        let v = match single {
+            Some(only) => {
+                let m = self.get(format!("messages/{}", id(&only)?), vec![("format", "full".into())]).await?;
+                json!({"id": thread_id, "messages": [m]})
+            }
+            None => self.get(path, vec![("format", "full".into())]).await?,
+        };
         let thread = message::parse_thread(&v, in_trash);
         for m in &thread.messages {
             self.remember(m.clone());
@@ -478,6 +498,7 @@ impl Client {
 
     /// Stores the message in Gmail's Drafts, replacing `draft_id` if given.
     pub async fn save_draft(&self, message: Outgoing, draft_id: Option<&str>) -> Result<SavedDraft> {
+        self.grows(&message);
         let metadata = match message.thread_id {
             Some(t) => json!({"message": {"threadId": t}}),
             None => json!({"message": {}}),
@@ -553,6 +574,7 @@ impl Client {
     }
 
     pub async fn send(&self, message: Outgoing) -> Result<()> {
+        self.grows(&message);
         let metadata = match message.thread_id {
             Some(t) => json!({"threadId": t}),
             None => json!({}),
@@ -565,6 +587,13 @@ impl Client {
             })
             .await
             .map(|_| ())
+    }
+
+    /// The conversation this goes into no longer has a single message.
+    fn grows(&self, message: &Outgoing) {
+        if let Some(thread) = &message.thread_id {
+            self.memory.lock().unwrap().single.remove(thread.as_str());
+        }
     }
 
     /// The quoted original, for showing under the compose box.
@@ -934,6 +963,48 @@ mod tests {
         assert!(before < 130, "{before}");
         c.home(&Choices::default()).await.unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), before + 2);
+    }
+
+    struct Costing(MockTransport, Arc<AtomicUsize>);
+
+    #[async_trait]
+    impl Transport for Costing {
+        async fn call(&self, r: Request) -> Result<Vec<u8>> {
+            self.1.fetch_add(crate::budget::cost(&r) as usize, Ordering::SeqCst);
+            tokio::task::yield_now().await; // Lets others in, as a network does.
+            self.0.call(r).await
+        }
+    }
+
+    #[tokio::test]
+    async fn working_through_mail_stays_affordable() {
+        let spent = Arc::new(AtomicUsize::new(0));
+        let c = Client::connect(Box::new(Costing(MockTransport::new(), spent.clone()))).await.unwrap();
+        let choices = Choices::default();
+        let (home, list) = tokio::join!(c.home(&choices), c.list(View::Inbox, "", None));
+        home.unwrap();
+        let start = spent.swap(0, Ordering::SeqCst);
+        let list = list.unwrap().threads;
+        for t in &list {
+            let thread = c.thread(&t.id, false).await.unwrap();
+            assert_eq!((thread.id.as_str(), thread.messages.len()), (t.id.as_str(), t.message_count));
+            c.act(&Action::MarkRead, &t.id, &t.last_message_id).await.unwrap();
+            c.act(&Action::Trash, &t.id, &t.last_message_id).await.unwrap();
+        }
+        let each = spent.load(Ordering::SeqCst) / list.len();
+        println!("starting costs {start}, each mail {each}");
+        assert!(start < 5400 && each < 100, "starting costs {start}, each mail {each}");
+    }
+
+    #[tokio::test]
+    async fn an_answer_to_a_single_mail_shows() {
+        let c = client().await;
+        let t = find(&c, "from:renee").await;
+        assert_eq!(c.thread(&t.id, false).await.unwrap().messages.len(), 1);
+        let draft = Draft { mode: Mode::Reply, source_id: Some(t.last_message_id), from: c.me.send_as[0].email.clone(), to: "renee@example.com".into(),
+            subject: "Re: Déjeuner mardi?".into(), html: "Oui.".into(), quote: false, cc: String::new(), bcc: String::new(), source_parts: vec![] };
+        c.send(c.prepare(&draft, vec![], vec![], Stage::Sending).await.unwrap()).await.unwrap();
+        assert_eq!(c.thread(&t.id, false).await.unwrap().messages.len(), 2);
     }
 
     #[tokio::test]

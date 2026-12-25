@@ -5,6 +5,7 @@
 
 pub mod address;
 pub mod auth;
+mod budget;
 pub mod client;
 pub mod compose;
 pub mod error;

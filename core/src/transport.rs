@@ -1,6 +1,7 @@
 //! How requests reach Gmail. The real one uses HTTPS; `mock` answers in memory.
 
 use crate::auth::{self, ClientConfig};
+use crate::budget::Budget;
 use crate::compose::random_token;
 use crate::{Error, Result};
 use async_trait::async_trait;
@@ -55,6 +56,7 @@ pub struct GmailTransport {
     refresh_token: String,
     access: Mutex<Option<(String, Instant)>>,
     retry_delay: Duration,
+    budget: Budget,
 }
 
 pub fn http_client() -> Result<reqwest::Client> {
@@ -92,6 +94,7 @@ impl GmailTransport {
             refresh_token,
             access: Mutex::new(access),
             retry_delay: Duration::from_secs(1),
+            budget: Budget::new(Duration::from_secs(60)),
         })
     }
 
@@ -162,12 +165,14 @@ impl Transport for GmailTransport {
         let creating = matches!(request.payload, Payload::Draft { .. }) && request.path == "drafts";
         let mut rejected: Option<String> = None;
         let mut tries = 0;
+        let mut refused = 0;
         loop {
             let token = self.token(rejected.as_deref()).await?;
             tries += 1;
             let last = tries >= 4;
             let delay = self.retry_delay * 2u32.pow(tries - 1);
 
+            self.budget.take(&request).await;
             let response = match self.build(&request, &token).send().await {
                 Ok(r) => r,
                 // Failing to connect means nothing was sent.
@@ -202,11 +207,21 @@ impl Transport for GmailTransport {
             }
             // Refused before anything happened, so safe to repeat.
             let busy = status.as_u16() == 429
-                || (status.as_u16() == 403 && reason.to_ascii_lowercase().contains("ratelimit"));
+                || (status.as_u16() == 403 && (reason.to_ascii_lowercase().contains("ratelimit") || message.contains("per minute")));
+            if busy {
+                // Too much in one minute, so it can take that long to pass.
+                refused += 1;
+                if refused > 5 {
+                    return Err(Error::invalid("Gmail allows an app only so much in one minute, and that is used up. Please try again in a minute."));
+                }
+                self.budget.close(self.retry_delay * 2u32.pow(refused));
+                tries -= 1;
+                continue;
+            }
             if status.is_server_error() && sending {
                 return Err(Error::MaybeSent(format!("Gmail answered {status}")));
             }
-            if (busy || (status.is_server_error() && !creating)) && !last {
+            if status.is_server_error() && !creating && !last {
                 tokio::time::sleep(delay).await;
                 continue;
             }
@@ -305,6 +320,12 @@ mod tests {
         let (t, seen) = transport(vec![TOKEN, (403, busy), (503, "{}"), (200, "ok")]).await;
         assert_eq!(t.call(get()).await.unwrap(), b"ok");
         seen.await.unwrap();
+        // As Gmail words it when the minute is used up.
+        let minute = r#"{"error":{"message":"Quota exceeded for quota metric 'Total Query Cost' and limit 'Units per minute per user'"}}"#;
+        let (t, _seen) = transport(vec![TOKEN, (403, minute), (403, minute), (429, "{}"), (429, "{}"), (403, minute), (200, "ok")]).await;
+        assert_eq!(t.call(get()).await.unwrap(), b"ok");
+        let (t, _seen) = transport(vec![TOKEN, (429, "{}"), (429, "{}"), (429, "{}"), (429, "{}"), (429, "{}"), (429, "{}")]).await;
+        assert!(matches!(t.call(get()).await, Err(Error::Invalid(m)) if m.contains("in a minute")));
         let (t, _seen) = transport(vec![TOKEN, (403, r#"{"error":{"message":"not enabled"}}"#)]).await;
         assert_eq!(t.call(get()).await, Err(Error::Api("not enabled".into())));
     }

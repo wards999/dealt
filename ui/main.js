@@ -1157,8 +1157,12 @@ async function openThread(summary, loading) {
   });
   if (run !== threadRun) return;
   let thread;
+  const slow = setTimeout(() => {
+    const text = $("thread").querySelector(".empty");
+    if (run === threadRun && text) text.textContent = "Still loading. Gmail allows only so much per minute, so this can take a moment.";
+  }, 4000);
   try {
-    thread = await (loading ?? fetchThread(summary));
+    thread = await (loading ?? fetchThread(summary)).finally(() => clearTimeout(slow));
   } catch (e) {
     if (run !== threadRun) return;
     closeThread();
