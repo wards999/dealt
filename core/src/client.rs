@@ -248,7 +248,9 @@ impl Client {
             _ => return Ok(None),
         };
         let sender = o.from.as_ref().map(triage::sender);
-        Ok(Some(Item { thread, place, ask, sender }))
+        let other = o.to.iter().find(|a| !self.me.is_me(a));
+        let person = if place == Place::Waiting { other } else { o.from.as_ref().or(other) }.map(|a| a.email.clone());
+        Ok(Some(Item { thread, place, ask, sender, person }))
     }
 
     /// Reading a thread's headers costs 40 of the 6,000 quota units a minute, so

@@ -23,6 +23,14 @@ const ICONS = {
   inbox: "M2 9l2-6h8l2 6v4H2zM2 9h3.5l1 2h3l1-2H14",
   read: "M2 6.5L8 2.5l6 4V13H2zM2 6.5l6 4 6-4",
   unread: "M2 3.5h12v9H2zM2 4l6 5 6-5",
+  home: "M2.5 7.5L8 2.5l5.5 5v6h-4v-4h-3v4h-4z",
+  starred: "M8 2l1.8 3.9 4.2.5-3.1 2.9.8 4.2L8 11.4l-3.7 2.1.8-4.2L2 6.4l4.2-.5z",
+  sent: "M14 2L7 9M14 2L9.5 14 7 9 2 6.5z",
+  drafts: "M10.5 2.5l3 3L6 13H3v-3z",
+  all: "M2.5 4h11M2.5 8h11M2.5 12h11",
+  spam: "M5.5 2h5L14 5.5v5L10.5 14h-5L2 10.5v-5zM8 5v3.5M8 11h.01",
+  search: "M11 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M10 10l3.5 3.5",
+  refresh: "M13 8a5 5 0 1 1-1.6-3.7M13 2v3h-3",
   person: "M8 8a2.8 2.8 0 1 0 0-5.6A2.8 2.8 0 0 0 8 8zM2.5 13.5c.6-2.5 2.8-3.7 5.5-3.7s4.9 1.2 5.5 3.7",
   bill: "M3.5 2v12l1.5-1 1.5 1 1.5-1 1.5 1 1.5-1 1.5 1V2zM6 5.5h4M6 8.5h4",
   news: "M2 3h9v10H3.5A1.5 1.5 0 0 1 2 11.5zM11 6h3v5.5a1.5 1.5 0 0 1-3 0M4.5 6h4M4.5 8.5h4",
@@ -66,14 +74,22 @@ export function icon(name) {
   return svg;
 }
 
+// Bright enough for dark text, in both themes.
+const PEOPLE = ["#ff7a5c", "#ffa03a", "#ffd43b", "#c6e84a", "#5fe08a", "#35d9c0", "#4fcdf5", "#7fa2ff", "#b99aff", "#e58bff", "#ff86c8", "#ff8a9b"];
+
 /** The same color for the same address, every time. */
+export function colorOf(key) {
+  let n = 7;
+  for (const c of key.trim().toLowerCase()) n = (Math.imul(n, 33) ^ c.codePointAt(0)) >>> 0;
+  n = Math.imul(n ^ (n >>> 16), 0x45d9f3b);
+  return PEOPLE[((n ^ (n >>> 16)) >>> 0) % PEOPLE.length];
+}
+
 export function avatar(name, key = name) {
-  let n = 0;
-  for (const c of key.toLowerCase()) n = (n * 31 + c.codePointAt(0)) >>> 0;
   const letters = name.replace(/[^\p{L}\p{N}\s]/gu, " ").trim().split(/\s+/).filter(Boolean);
   const text = [letters[0], letters.length > 1 ? letters.at(-1) : ""].map((w) => [...(w ?? "")][0] ?? "").join("").toUpperCase();
   const el = h("span", { class: "avatar", "aria-hidden": "true" }, text || "?");
-  el.style.setProperty("--hue", String([8, 32, 85, 150, 185, 215, 260, 325][n % 8]));
+  el.style.setProperty("--c", colorOf(key));
   return el;
 }
 

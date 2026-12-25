@@ -31,6 +31,8 @@ pub struct Item {
     pub ask: Option<String>,
     /// Who else wrote here last; what "always sort this sender" applies to.
     pub sender: Option<Sender>,
+    /// Address of whoever this is about, also when the user wrote last.
+    pub person: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

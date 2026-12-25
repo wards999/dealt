@@ -6,7 +6,7 @@ kept in memory only. Your sign-in is stored in Windows Credential Manager or the
 macOS Keychain.
 
 It can read, search, send, reply, forward, archive, trash, star, label and mark mail as
-read or unread. Point at a conversation in the list for quick buttons. Press `?` in the app for the keyboard shortcuts. Drag the
+read or unread. Point at a conversation in the list for quick buttons. Press Ctrl+K to do anything or find any conversation by typing, and `?` for the other keyboard shortcuts. Drag the
 dividers to change the column widths, or double-click one to reset it. The widths
 are kept in `layout.json` in the app's settings folder.
 

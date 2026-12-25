@@ -17,8 +17,8 @@ function apply() {
   for (const name of ["side", "list"]) {
     const [min, max] = limits(name);
     const width = chosen[name] === null ? null : Math.max(min, Math.min(max, chosen[name]));
-    if (width === null) $("app").style.removeProperty(`--${name}`);
-    else $("app").style.setProperty(`--${name}`, `${width}px`);
+    if (width === null) document.documentElement.style.removeProperty(`--${name}`);
+    else document.documentElement.style.setProperty(`--${name}`, `${width}px`);
     const divider = $(`${name}-divider`);
     divider.setAttribute("aria-valuemin", min);
     divider.setAttribute("aria-valuemax", max);

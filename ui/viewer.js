@@ -22,7 +22,8 @@ export function viewPhotos(photos, at) {
     const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
     if (by) { e.preventDefault(); step(by); }
   };
-  box.onclose = () => box.replaceChildren();
+  // This arrives late: another photo may be open by then.
+  box.onclose = () => { if (!box.open) box.replaceChildren(); };
   draw();
   box.showModal();
 }

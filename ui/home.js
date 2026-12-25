@@ -1,5 +1,5 @@
 // The home screen: mail grouped by what it needs from the user.
-import { h, icon, shortDate, avatar } from "./util.js";
+import { h, icon, shortDate, avatar, colorOf } from "./util.js";
 
 export const PLACES = {
   person: ["From people", "person"], bill: ["Bills and receipts", "bill"], news: ["Newsletters and lists", "news"], update: ["Updates and alerts", "bell"],
@@ -13,19 +13,19 @@ function since(ms) {
   return minutes > -60 * 24 ? ago.format(Math.round(minutes / 60), "hour") : ago.format(Math.round(minutes / 60 / 24), "day");
 }
 
-/** Who a card is about: the last sender, or the people being waited for. */
+/** Who a tile is about: the last sender, or the people being waited for. */
 const about = (t) => t.place === "waiting" ? t.recipients.join(", ") : t.sender?.name ?? "(unknown sender)";
 
-function card(t, use) {
+function tile(t, use, size) {
   const waiting = t.place === "waiting";
-  const el = h("li", { class: ["card-row", t.unread && "unread", ...use.marks(t)].filter(Boolean).join(" "), "data-id": t.id, onclick: () => use.open(t) },
-    avatar(about(t), waiting ? about(t) : t.sender?.email),
-    h("div", { class: "text" },
-      h("div", { class: "line" }, h("span", { class: "who" }, about(t)), h("span", { class: "date" }, waiting ? since(t.date_ms) : shortDate(t.date_ms))),
-      h("div", { class: "ask" }, t.ask ?? t.snippet),
-      h("div", { class: "line" }, h("span", { class: "subject" }, t.subject || "(no subject)"), use.tags(t)),
-      use.quick(t)),
-    h("button", { type: "button", class: "answer", onclick: (e) => { e.stopPropagation(); use.reply(t); } }, waiting ? "Follow up" : "Reply"));
+  const el = h("li", { class: ["tile", t.place, size, t.unread && "unread", ...use.marks(t)].filter(Boolean).join(" "), "data-id": t.id, onclick: () => use.open(t) },
+    h("div", { class: "top" }, avatar(about(t), t.person ?? about(t)), h("span", { class: "who" }, about(t)),
+      h("span", { class: "date" }, waiting ? since(t.date_ms) : shortDate(t.date_ms))),
+    h("div", { class: "ask" }, t.ask ?? t.snippet),
+    h("div", { class: "foot" }, h("span", { class: "subject" }, t.subject || "(no subject)"), use.tags(t),
+      h("button", { type: "button", class: "answer", onclick: (e) => { e.stopPropagation(); use.reply(t); } }, waiting ? "Follow up" : "Reply")),
+    use.quick(t));
+  el.style.setProperty("--c", colorOf(t.person ?? about(t)));
   return el;
 }
 
@@ -33,15 +33,14 @@ function group(place, list, use) {
   const [name, picture] = PLACES[place];
   const show = unfolded.has(place);
   const unread = list.filter((t) => t.unread).length;
-  const names = [...new Set(list.map(about))];
+  const faces = [...new Map(list.map((t) => [t.person, t])).values()];
   const clearable = place === "person" ? [] : list.filter((t) => !t.starred && t.in_inbox);
-  return h("li", { class: "group" },
-    h("div", { class: "group-head" },
-      h("button", { type: "button", class: "fold", "aria-expanded": String(show), onclick: () => { if (!unfolded.delete(place)) unfolded.add(place); use.redraw(); } },
-        icon(picture),
-        h("span", { class: "text" }, h("span", {}, h("b", {}, name), h("span", { class: "quiet" }, ` ${list.length}${unread ? ` · ${unread} unread` : ""}`)),
-          show ? null : h("span", { class: "quiet names" }, names.slice(0, 4).join(", ") + (names.length > 4 ? "…" : "")))),
-      clearable.length ? h("button", { type: "button", title: "Archive these. Starred mail stays.", onclick: () => use.archive(clearable.map((t) => t.id)) }, "Archive all") : null),
+  return h("li", { class: show ? "group unfolded" : "group" },
+    h("button", { type: "button", class: "fold", "aria-expanded": String(show), onclick: () => { if (!unfolded.delete(place)) unfolded.add(place); use.redraw(); } },
+      h("span", { class: "n" }, String(list.length)), icon(picture), h("span", { class: "name" }, name),
+      h("span", { class: "quiet" }, unread ? `${unread} unread` : "All read")),
+    h("span", { class: "faces" }, ...faces.slice(0, 5).map((t) => avatar(about(t), t.person ?? about(t)))),
+    clearable.length ? h("button", { type: "button", class: "clear", title: "Archive these. Starred mail stays.", onclick: () => use.archive(clearable.map((t) => t.id)) }, "Archive all") : null,
     show ? h("ul", {}, ...list.map(use.row)) : null);
 }
 
@@ -53,14 +52,17 @@ export function drawHome(threads, more, use) {
   const [reply, waiting] = [at("reply"), at("waiting")];
   const people = new Set(reply.map((t) => t.sender?.email.toLowerCase())).size;
   const groups = Object.keys(PLACES).map((p) => [p, at(p)]).filter(([, list]) => list.length);
-  return [
+  const sized = (list) => list.length === 1 ? "only" : list.length > 2 && "many";
+  const all = [
     heading(!reply.length ? "Nobody is waiting for you" : people === 1 ? "Reply to 1 person" : `Reply to ${people} people`),
-    ...reply.map((t) => card(t, use)),
-    ...(waiting.length ? [heading(waiting.length === 1 ? "Waiting for 1 answer" : `Waiting for ${waiting.length} answers`), ...waiting.map((t) => card(t, use))] : []),
+    ...reply.map((t) => tile(t, use, sized(reply))),
+    ...(waiting.length ? [heading(waiting.length === 1 ? "Waiting for 1 answer" : `Waiting for ${waiting.length} answers`), ...waiting.map((t) => tile(t, use, sized(waiting)))] : []),
     ...(groups.length ? [heading("Everything else"), ...groups.map(([p, list]) => group(p, list, use))] : []),
     more ? h("li", { class: "quiet end" }, "Sorted from the newest 50 conversations in your inbox. ",
       h("button", { type: "button", class: "link", onclick: use.inbox }, "See the whole inbox")) : null,
   ].filter(Boolean);
+  all.forEach((el, i) => el.style.setProperty("--i", i));
+  return all;
 }
 
 /** Opens the group a conversation is in, so that it can be seen. */

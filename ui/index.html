@@ -48,6 +48,7 @@
       <form id="search-form" role="search">
         <input id="search" type="search" autocomplete="off" spellcheck="false"
                placeholder="Search mail" aria-label="Search mail">
+        <button id="open-palette" type="button" title="Do anything (Ctrl+K)">Ctrl K</button>
         <button id="refresh" type="button" title="Refresh (Ctrl+R)" aria-label="Refresh">↻</button>
       </form>
       <div id="bulk" hidden></div>
@@ -100,6 +101,7 @@
 
   <div id="toasts" role="status"></div>
   <dialog id="help"></dialog>
+  <dialog id="palette" aria-label="Command box"></dialog>
   <dialog id="viewer" aria-label="Photo"></dialog>
   <dialog id="color-menu" aria-labelledby="color-title"></dialog>
   <dialog id="sort-menu" aria-labelledby="sort-title"></dialog>

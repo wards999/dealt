@@ -1,7 +1,8 @@
-import { $, h, invoke, toast, errorText, shortDate, fullDate, fileSize, mailFrame, icon, avatar } from "./util.js";
+import { $, h, invoke, toast, errorText, shortDate, fullDate, fileSize, mailFrame, icon, avatar, colorOf } from "./util.js";
 import { compose, editDraft, flushDrafts, leaveDock, setUpCompose, setComposeAccount } from "./compose.js";
 import { viewPhotos } from "./viewer.js";
 import { drawHome, PLACES, unfold } from "./home.js";
+import { openPalette } from "./palette.js";
 import { setUpLayout } from "./layout.js";
 
 const VIEWS = { home: "Home", inbox: "Inbox", starred: "Starred", sent: "Sent", drafts: "Drafts", all: "All mail", spam: "Spam", trash: "Trash" };
@@ -240,7 +241,7 @@ function drawViews(unread) {
   const count = drawViews.unread;
   $("views").replaceChildren(...Object.entries(VIEWS).map(([id, name]) =>
     h("li", {}, h("button", { type: "button", "aria-current": !search && id === view ? "page" : null, onclick: () => go(id) },
-      h("span", {}, name), id === "inbox" && count ? h("span", {}, String(count)) : null))));
+      h("span", {}, name), id === "inbox" && count ? h("span", { class: "count" }, String(count)) : null, icon(id)))));
   document.title = `${count ? `(${count}) ` : ""}${search ? "Search" : viewName()} · Gmail App`;
   drawLabels();
 }
@@ -258,12 +259,19 @@ const marks = (t) => [open?.thread.id === t.id && "open", threads[cursor]?.id ==
 const quickActions = (t) => h("span", { class: "quick" }, ...actionsFor([t]).map((a) =>
   h("button", { type: "button", title: a.name, "aria-label": a.name, onclick: (e) => { e.stopPropagation(); a.run([t.id]); } }, icon(a.icon))));
 
+/** Whose color a conversation has: the last person in it who is not the user. */
+function personOf(t) {
+  const other = t.senders.findLast((s) => !isMe(s));
+  const name = other?.name ?? t.recipients[0] ?? account.email;
+  return { name, key: t.person ?? other?.email ?? name };
+}
+
 function drawRow(t) {
   const classes = ["row", t.unread && "unread", ...marks(t)].filter(Boolean).join(" ");
   const box = h("input", { type: "checkbox", "aria-label": `Select ${t.subject}`, onclick: (e) => { e.stopPropagation(); toggle(t.id); } });
   box.checked = checked.has(t.id);
   return h("li", { class: classes, "data-id": t.id, onclick: () => openThread(t) },
-    box,
+    avatar(personOf(t).name, personOf(t).key), box,
     h("button", { type: "button", class: t.starred ? "star on" : "star", "aria-label": t.starred ? "Remove star" : "Star",
       onclick: (e) => { e.stopPropagation(); act(t.starred ? "unstar" : "star", [t.id]); } }, t.starred ? "★" : "☆"),
     h("span", { class: "who" }, t.only_draft ? null : who(t), t.labels.includes("DRAFT") ? h("span", { class: "draft" }, t.only_draft ? "Draft" : " · Draft") : null),
@@ -277,6 +285,8 @@ function drawRow(t) {
 function drawList(note) {
   // Until the first answer there is nothing to say about home.
   $("threads").classList.toggle("home", atHome());
+  $("threads").classList.remove("enter");
+  $("app").classList.toggle("at-home", atHome());
   $("threads").replaceChildren(...(!atHome() ? threads.map(drawRow) : note && !threads.length ? [] : drawHome(threads, homeMore, {
     marks, open: openThread, tags: rowTags, quick: quickActions, row: drawRow, redraw: () => drawList(),
     reply: answer, archive: (ids) => act("archive", ids), inbox: () => go("inbox"),
@@ -347,6 +357,10 @@ async function load(more = false) {
     homeMore = page.more;
     next = page.next;
     drawList();
+    if (atHome() && !open) {
+      $("threads").classList.add("enter");
+      if (threads[0]) $("app").style.setProperty("--who", colorOf(personOf(threads[0]).key));
+    }
     countUnread();
   } catch (e) {
     if (run !== listRun) return;
@@ -625,7 +639,10 @@ async function answer(t) {
 function drawDock() {
   const m = newest();
   $("dock").hidden = !m;
-  $("dock-bar").hidden = !$("compose").hidden && $("compose").classList.contains("docked");
+  const writing = !$("compose").hidden && $("compose").classList.contains("docked");
+  // The box takes room from the message being answered.
+  if (writing && !$("dock-bar").hidden) requestAnimationFrame(() => { $("thread").scrollTop = $("thread").scrollHeight; });
+  $("dock-bar").hidden = writing;
   if (!m) return;
   const people = audience(m);
   // Shops and machines keep their whole name.
@@ -634,6 +651,45 @@ function drawDock() {
   $("dock-bar").replaceChildren(
     h("button", { type: "button", class: "write", onclick: reply }, `Write to ${new Intl.ListFormat("en", { type: "conjunction" }).format(shown)}`),
     ...(people.length > 1 ? [button("Reply", () => compose("reply", m), "r")] : []), button("Forward", () => compose("forward", m), "f"));
+}
+
+/** Lets a tile on the home screen grow into its conversation, and back. */
+async function morph(id, change) {
+  const tile = () => $("threads").querySelector(`.tile[data-id="${CSS.escape(id)}"]`);
+  const opening = !$("app").classList.contains("reading");
+  if (!atHome() || !document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return change();
+  if (opening && tile()) tile().style.viewTransitionName = "focus";
+  const transition = document.startViewTransition(() => {
+    change();
+    if (!$("app").classList.contains("reading") && tile()) tile().style.viewTransitionName = "focus";
+  });
+  transition.ready.catch(() => {}); // Skipped, for example because another one began.
+  // While it runs, the browser gives clicks to the page as a whole. Pass them on.
+  const click = (e) => {
+    transition.skipTransition();
+    requestAnimationFrame(() => {
+      const target = document.elementFromPoint(e.clientX, e.clientY)?.closest("button, input, li, a");
+      target?.focus();
+      target?.click();
+    });
+  };
+  const root = document.documentElement;
+  const early = (e) => { if (e.target === root && !e.button) click(e); };
+  root.addEventListener("pointerdown", early);
+  transition.finished.finally(() => {
+    root.removeEventListener("pointerdown", early);
+    if (tile()) tile().style.viewTransitionName = "";
+  }).catch(() => {});
+  await transition.updateCallbackDone;
+}
+
+const hero = (subject) => h("header", { class: "hero" }, h("h2", {}, subject || "(no subject)"), h("div", { class: "tags", id: "thread-labels" }));
+
+/** Back to the list, or to the whole home screen. */
+function leaveThread() {
+  const id = open?.thread.id;
+  if (!id) { closeThread(); return drawList(); }
+  morph(id, () => { closeThread(); drawList(); });
 }
 
 async function openThread(summary) {
@@ -646,12 +702,16 @@ async function openThread(summary) {
   if (open?.thread.id !== summary.id) leaveDock();
   // Until the new one is here, actions must not reach the previous one.
   open = null;
-  drawDock();
   const at = threads.findIndex((t) => t.id === summary.id);
   if (at !== -1) cursor = at;
-  drawList();
-  $("app").classList.add("reading");
-  $("thread").replaceChildren(h("div", { class: "empty" }, "Loading…"));
+  await morph(summary.id, () => {
+    drawDock();
+    drawList();
+    $("app").classList.add("reading");
+    $("app").style.setProperty("--who", colorOf(personOf(summary).key));
+    $("thread").replaceChildren(h("div", { class: "bar" }), hero(summary.subject), h("p", { class: "empty" }, "Loading…"));
+  });
+  if (run !== threadRun) return;
   let thread;
   try {
     thread = await invoke("open_thread", { id: summary.id, inTrash: inTrash() });
@@ -670,13 +730,13 @@ async function openThread(summary) {
 
 function drawThreadBar() {
   const bar = $("thread").querySelector(".bar");
-  bar?.replaceChildren(button("Back", () => { closeThread(); drawList(); }, "u"), ...(checked.size ? [] : actionsFor(targets().map(row).filter(Boolean)).map((a) =>
+  bar?.replaceChildren(button("Back", leaveThread, "u"), ...(checked.size ? [] : actionsFor(targets().map(row).filter(Boolean)).map((a) =>
     h("button", { type: "button", class: "tool", title: a.key ? `${a.name} (${a.key})` : a.name, onclick: () => a.run(targets()) }, icon(a.icon), h("span", { class: "sr" }, a.name)))));
 }
 
 function showNewMessageNotice(summary) {
   if ($("new-message")) return;
-  $("thread").querySelector("h2")?.after(h("div", { class: "notice", id: "new-message" },
+  $("thread").querySelector(".hero")?.after(h("div", { class: "notice", id: "new-message" },
     "There is a new message in this conversation.", button("Show it", () => openThread(summary))));
 }
 
@@ -685,8 +745,7 @@ function drawThread() {
   const last = thread.messages.findLastIndex((m) => !m.labels.includes("DRAFT"));
   const parts = thread.messages.map((m, i) =>
     drawMessage(m, i === last || thread.messages.length === 1 || m.labels.includes("UNREAD") || m.labels.includes("DRAFT")));
-  $("thread").replaceChildren(h("div", { class: "bar" }), h("h2", {}, thread.subject || "(no subject)"),
-    h("div", { class: "tags", id: "thread-labels" }), ...parts);
+  $("thread").replaceChildren(h("div", { class: "bar" }), hero(thread.subject), ...parts);
   drawThreadBar();
   drawThreadLabels();
   if (last > 0) parts[last].scrollIntoView();
@@ -826,7 +885,7 @@ async function saveFile(m, a, from = {}) {
 
 // ---------- Keyboard ----------
 
-const HELP = [["j / k", "Next / previous"], ["o or Enter", "Open"], ["u or Esc", "Back to list"], ["x", "Select"], ["d", "No reply needed"],
+const HELP = [["Ctrl+K", "Do anything"], ["j / k", "Next / previous"], ["o or Enter", "Open"], ["u or Esc", "Back to list"], ["x", "Select"], ["d", "No reply needed"],
   ["e", "Archive"], ["#", "Trash"], ["s", "Star"], ["l", "Label"], ["z", "Undo"], ["Shift+I / Shift+U", "Mark read / unread"], ["c", "Compose"],
   ["r / a / f", "Reply / all / forward"], ["Ctrl+Enter", "Send"], ["/", "Search"], ["g then h, i, s, t, d, a", "Home, inbox, starred, sent, drafts, all"],
   ["Ctrl+R", "Refresh"], ["?", "This list"]];
@@ -849,12 +908,35 @@ function move(step) {
   if ($("app").classList.contains("reading") && !threads[cursor].only_draft) openThread(threads[cursor]);
 }
 
+function showPalette() {
+  const picture = (name) => () => icon(name);
+  const ids = targets();
+  const chosen = ids.map(row).filter(Boolean);
+  const subject = chosen.length === 1 ? chosen[0].subject : `${chosen.length} conversations`;
+  const here = () => { closeThread(); };
+  openPalette([
+    // First, so that Enter alone never changes any mail.
+    { name: "Write a new message", hint: "c", picture: picture("drafts"), run: () => compose() },
+    ...(open ? [{ name: "Reply", hint: subject, picture: picture("sent"), run: reply }] : []),
+    ...(chosen.length ? actionsFor(chosen).map((a) => ({ name: a.name, hint: subject, picture: picture(a.icon), run: () => a.run(ids) })) : []),
+    ...Object.entries(VIEWS).map(([id, name]) => ({ name: `Go to ${name}`, picture: picture(id), run: () => { here(); go(id); } })),
+    ...(labels ?? []).map((l) => ({ name: l.name, hint: "Label", picture: () => dot(l), run: () => { here(); go(`label:${l.id}`); } })),
+    ...threads.map((t) => ({ name: t.subject || "(no subject)", hint: personOf(t).name, picture: () => avatar(personOf(t).name, personOf(t).key), run: () => openThread(t) })),
+    { name: "Refresh", hint: "Ctrl+R", picture: picture("refresh"), run: () => refresh() },
+    { name: "Keyboard shortcuts", hint: "?", picture: picture("all"), run: showHelp },
+  ], (text) => ({ name: `Search mail for “${text}”`, picture: picture("search"), run: () => { here(); go(view, text); } }));
+}
+
 let afterG = 0;
 function keys(e) {
   if (!account || document.querySelector("dialog[open]")) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r" || e.key === "F5") {
     e.preventDefault();
     return refresh();
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" && !e.target.closest?.("#compose")) {
+    e.preventDefault();
+    return showPalette();
   }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   // By name, not by class: a key press in a mail frame comes from another document.
@@ -875,7 +957,7 @@ function keys(e) {
     j: () => move(1), k: () => move(-1), ArrowDown: !reading && (() => move(1)), ArrowUp: !reading && (() => move(-1)),
     o: () => threads[cursor] && openThread(threads[cursor]),
     Enter: () => threads[cursor] && openThread(threads[cursor]),
-    u: () => { closeThread(); drawList(); }, Escape: () => { closeThread(); drawList(); },
+    u: leaveThread, Escape: leaveThread,
     x: () => threads[cursor] && toggle(threads[cursor].id),
     e: () => act("archive"), "#": () => view !== "trash" && act("trash"), Delete: () => view !== "trash" && act("trash"),
     s: () => act(at.every((t) => t.starred) ? "unstar" : "star"),
@@ -924,6 +1006,7 @@ $("search-form").addEventListener("submit", (e) => {
 // The clear button in the search box.
 $("search").addEventListener("search", () => { if (!$("search").value && search) go(view); });
 $("refresh").addEventListener("click", () => refresh());
+$("open-palette").addEventListener("click", showPalette);
 $("more").addEventListener("click", () => load(true));
 document.addEventListener("keydown", keys);
 setUpCompose({
