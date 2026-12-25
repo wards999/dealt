@@ -41,6 +41,7 @@ conversation at a time. What you decide brings up the next:
 | `Delete` or `#` | Move to trash |
 | `e` | Archive |
 | `→` or `j` | Next mail, leaving this one as it is |
+| `←` or `k` | Back to the last mail you left as it was; what you archived or deleted since stays so |
 | `Shift+U` | Next mail, leaving this one unread |
 | `1` to `9` | Put on or take off one of the labels shown |
 | `l` | All labels, or a new one |

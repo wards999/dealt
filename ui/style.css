@@ -237,6 +237,7 @@ body:has(.working) #toasts { top: 10px; bottom: auto; left: 50%; translate: -50%
 #deck kbd { font-size: 11px; background: color-mix(in srgb, currentColor 13%, transparent); }
 .dos { display: flex; gap: 8px; }
 .do { flex: 1 0 auto; white-space: nowrap; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 12px 10px; border-radius: 20px; font-size: 16px; font-weight: 650; }
+.do.back { flex-grow: 0; padding: 12px 18px; }
 .do svg { width: 20px; height: 20px; }
 @media (max-width: 860px) { .do kbd { display: none; } }
 .do.keep { background: var(--accent); color: var(--on-accent); }

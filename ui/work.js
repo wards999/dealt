@@ -21,7 +21,7 @@ export function startWork({ name, ids, total = null, paged = false, takes = () =
   const known = use.threads();
   work = {
     name, total, paged, takes, leave, queue: [...ids], seen: new Set(known.map((t) => t.id)), newest: Math.max(0, ...known.map((t) => t.date_ms)),
-    now: null, moved: 0, history: [], arrived: new Set(), counts: { archive: 0, trash: 0, keep: 0, move_to_inbox: 0 }, labelled: new Set(), unread: new Set(),
+    now: null, moved: 0, history: [], arrived: new Set(), counts: { archive: 0, trash: 0, keep: 0, move_to_inbox: 0 }, labelled: new Set(), unread: new Set(), shown: new Map(),
     chips: usual(known), ahead: null, busy: false,
   };
   $("app").classList.add("working");
@@ -51,7 +51,13 @@ export function workChanged() {
   if (!work) return;
   const w = work;
   // Read mail leaves a list of unread mail, but not while it is being dealt with.
-  if (w.now && !use.row(w.now)) use.restore([w.item]);
+  const gone = [];
+  for (const [id, t] of w.shown) {
+    const row = use.row(id);
+    if (row) w.shown.set(id, row);
+    else if (id === w.now || w.queue.includes(id)) gone.push(t);
+  }
+  if (gone.length) use.restore(gone);
   const came = use.threads().filter((t) => !w.seen.has(t.id) && !t.only_draft);
   const fresh = [];
   for (const t of came) {
@@ -98,7 +104,8 @@ async function next() {
   if (!w.queue.length) return finish();
   w.now = w.queue.shift();
   skip();
-  const t = w.item = use.row(w.now);
+  const t = use.row(w.now);
+  w.shown.set(t.id, t);
   if (t.unread) w.unread.add(t.id); // Opening it marks it as read.
   const ready = w.ahead?.last === t.last_message_id ? w.ahead.thread : null;
   draw();
@@ -186,6 +193,27 @@ async function undo() {
   next();
 }
 
+/** The last mail that was left as it is. */
+const passed = (w) => w.history.findLast((s) => s.kind === "keep" || s.kind === "mark_unread");
+
+/** Goes back to it. What was archived or deleted since stays so. */
+async function previous() {
+  const w = work;
+  const step = passed(w);
+  if (!step || w.busy) return;
+  w.busy = true;
+  w.history.splice(w.history.indexOf(step), 1);
+  draw();
+  await step.undo; // Opening it marks it as read, which must come after marking it unread.
+  w.busy = false;
+  if (work !== w) return;
+  if (w.now) w.queue.unshift(w.now);
+  // Its row may have left the list, but is otherwise newer than this copy.
+  step.items = step.items.filter((t) => !use.row(t.id)).map((t) => ({ ...t, unread: step.kind === "mark_unread" }));
+  step.back();
+  next();
+}
+
 /** Others from the same sender that are still to come. */
 function alike(t) {
   const { key } = use.person(t);
@@ -225,6 +253,7 @@ function draw() {
       t.in_inbox ? big("Archive", "archive", "E", () => decide("archive")) : use.inSpam() ? big("Not spam", "inbox", "E", () => decide("move_to_inbox")) : "",
       big("Reply", "sent", "R", use.reply),
       big("Leave unread", "unread", "Shift+U", () => decide("mark_unread")),
+      h("button", { type: "button", class: "do back", onclick: previous, disabled: passed(w) && !w.busy ? null : "", title: "Previous (←)", "aria-label": "Previous" }, icon("previous")),
       big("Next", "next", "→", () => decide("keep"), "keep")),
     h("div", { class: "chips" }, ...chips.map((l, i) => l && h("button", { type: "button", "aria-pressed": String(t.labels.includes(l.id)), title: `${l.name} (${i + 1})`,
       onclick: () => toggleLabel(l.id) }, use.dot(l), h("span", {}, l.name), h("kbd", {}, String(i + 1)))),
@@ -255,7 +284,7 @@ export function workKey(e) {
   const run = /^[1-9]$/.test(e.key) ? () => toggleLabel(work.chips[e.key - 1]) : {
     e: () => { const t = use.row(work.now); if (t?.in_inbox) decide("archive"); else if (t && use.inSpam()) decide("move_to_inbox"); },
     "#": () => decide("trash"), Delete: () => decide("trash"),
-    ArrowRight: () => decide("keep"), j: () => decide("keep"), U: () => decide("mark_unread"),
+    ArrowRight: () => decide("keep"), j: () => decide("keep"), ArrowLeft: previous, k: previous, U: () => decide("mark_unread"),
     z: undo, l: () => work.now && use.chooseLabels(), Escape: stopWork, u: stopWork,
     Enter: () => work.finished && stopWork(),
   }[e.key];
