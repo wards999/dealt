@@ -21,7 +21,7 @@ export function startWork({ name, ids, total = null, paged = false, takes = () =
   const known = use.threads();
   work = {
     name, total, paged, takes, leave, queue: [...ids], seen: new Set(known.map((t) => t.id)), newest: Math.max(0, ...known.map((t) => t.date_ms)),
-    now: null, moved: 0, history: [], arrived: new Set(), counts: { archive: 0, trash: 0, keep: 0, move_to_inbox: 0 }, labelled: new Set(), unread: new Set(), shown: new Map(),
+    now: null, moved: 0, history: [], arrived: new Set(), counts: { archive: 0, trash: 0, keep: 0, move_to_inbox: 0, move: 0 }, labelled: new Set(), unread: new Set(), shown: new Map(),
     chips: usual(known), ahead: null, busy: false,
   };
   $("app").classList.add("working");
@@ -130,7 +130,7 @@ function arrive() {
 }
 
 /** Does one thing with the conversation shown, or several, and moves on. */
-function decide(kind, ids = [work.now]) {
+function decide(kind, ids = [work.now], to = null) {
   const w = work;
   if (w.busy || !w.now) return;
   const step = { kind, now: w.now, items: ids.map((id) => ({ ...use.row(id) })) };
@@ -141,7 +141,7 @@ function decide(kind, ids = [work.now]) {
     use.restore(step.items);
     w.queue.unshift(...ids);
   };
-  step.undo = kind === "keep" ? Promise.resolve(null) : use.act(kind, ids);
+  step.undo = kind === "keep" ? Promise.resolve(null) : to ? use.move(ids, to) : use.act(kind, ids);
   w.history.push(step);
   w.counts[count] += ids.length;
   w.moved += ids.length;
@@ -157,6 +157,9 @@ function decide(kind, ids = [work.now]) {
     else draw();
   });
 }
+
+/** Moves conversations into a label, and goes on. */
+export const moveNow = (to, ids) => decide("move", ids, to);
 
 export function labelNow(add, remove) {
   const w = work;
@@ -255,7 +258,7 @@ function draw() {
       big("Leave unread", "unread", "Shift+U", () => decide("mark_unread")),
       h("button", { type: "button", class: "do back", onclick: previous, disabled: passed(w) && !w.busy ? null : "", title: "Previous (←)", "aria-label": "Previous" }, icon("previous")),
       big("Next", "next", "→", () => decide("keep"), "keep")),
-    h("div", { class: "chips" }, ...chips.map((l, i) => l && h("button", { type: "button", "aria-pressed": String(t.labels.includes(l.id)), title: `${l.name} (${i + 1})`,
+    h("div", { class: "chips" }, use.canMove() ? h("button", { type: "button", class: "into", onclick: () => use.chooseMove([w.now]), title: "Move to a label, out of the inbox (v)" }, icon("folder"), "Move to…", h("kbd", {}, "V")) : null, ...chips.map((l, i) => l && h("button", { type: "button", "aria-pressed": String(t.labels.includes(l.id)), title: `${l.name} (${i + 1})`,
       onclick: () => toggleLabel(l.id) }, use.dot(l), h("span", {}, l.name), h("kbd", {}, String(i + 1)))),
     h("button", { type: "button", onclick: use.chooseLabels, title: "All labels, or a new one (l)" }, "More labels", h("kbd", {}, "L"))));
   // In the subject's own box, so that the subject does not move down for it.
@@ -263,14 +266,15 @@ function draw() {
   $("thread").querySelector(".state")?.remove();
   $("thread").querySelector(".hero")?.prepend(h("div", { class: w.unread.has(t.id) ? "state new" : "state" }, w.unread.has(t.id) ? "New" : "Read before"));
   if (same.length) $("thread").querySelector(".hero")?.append(h("div", { class: "alike" }, h("span", {}, `${same.length} more from ${person.name}`),
-      t.in_inbox ? everyone(`Archive all ${same.length + 1}`, "archive") : null, everyone(`Delete all ${same.length + 1}`, "trash")));
+      t.in_inbox ? everyone(`Archive all ${same.length + 1}`, "archive") : null,
+      use.canMove() ? h("button", { type: "button", onclick: () => use.chooseMove([w.now, ...same]) }, `Move all ${same.length + 1}…`) : null, everyone(`Delete all ${same.length + 1}`, "trash")));
 }
 
 function finish() {
   const w = work;
   w.finished = true;
   const n = w.counts;
-  const all = [["Archived", n.archive], ["Deleted", n.trash], ["Labelled", w.labelled.size], ["Not spam", n.move_to_inbox], ["Left as is", n.keep]].filter(([, c]) => c);
+  const all = [["Archived", n.archive], ["Moved", n.move], ["Deleted", n.trash], ["Labelled", w.labelled.size], ["Not spam", n.move_to_inbox], ["Left as is", n.keep]].filter(([, c]) => c);
   use.blank(h("div", { class: "finished" }, h("h2", {}, w.moved ? "All done" : "Nothing left here"),
     h("ul", {}, ...all.map(([name, c]) => h("li", {}, h("b", {}, String(c)), name))),
     h("button", { type: "button", class: "primary", onclick: stopWork }, "Done")));
@@ -285,7 +289,7 @@ export function workKey(e) {
     e: () => { const t = use.row(work.now); if (t?.in_inbox) decide("archive"); else if (t && use.inSpam()) decide("move_to_inbox"); },
     "#": () => decide("trash"), Delete: () => decide("trash"),
     ArrowRight: () => decide("keep"), j: () => decide("keep"), ArrowLeft: previous, k: previous, U: () => decide("mark_unread"),
-    z: undo, l: () => work.now && use.chooseLabels(), Escape: stopWork, u: stopWork,
+    z: undo, l: () => work.now && use.chooseLabels(), v: () => work.now && use.chooseMove([work.now]), Escape: stopWork, u: stopWork,
     Enter: () => work.finished && stopWork(),
   }[e.key];
   if (!run) return false;

@@ -27,6 +27,9 @@ conversation or everything from one sender. Those choices are kept in
 `sorting.json` in the settings folder, as Gmail's own IDs and hashed senders,
 without addresses or mail text. **Inbox** still shows everything unsorted.
 
+**Move to…** (`v`) puts a label on and takes the mail out of the inbox, and out of the
+label you are looking at. **Label…** (`l`) only changes the labels.
+
 The app looks for new mail every 30 seconds and when you come back to it. New mail
 shows at the top of the window in any view, and the taskbar button gets a dot and
 flashes. It sends no system notifications, because Windows would store their text.
@@ -45,6 +48,7 @@ conversation at a time. What you decide brings up the next:
 | `Shift+U` | Next mail, leaving this one unread |
 | `1` to `9` | Put on or take off one of the labels shown |
 | `l` | All labels, or a new one |
+| `v` | Move to a label: puts it on and takes the mail out of the inbox |
 | `r` | Reply |
 | `z` | Undo, as often as you like |
 | `Esc` | Stop |

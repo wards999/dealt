@@ -3,7 +3,7 @@ import { compose, editDraft, flushDrafts, leaveDock, setUpCompose, setComposeAcc
 import { viewPhotos } from "./viewer.js";
 import { drawHome, PLACES, unfold } from "./home.js";
 import { openPalette } from "./palette.js";
-import { dropWork, labelNow, setUpWork, startWork, workChanged, workKey, working } from "./work.js";
+import { dropWork, labelNow, moveNow, setUpWork, startWork, workChanged, workKey, working } from "./work.js";
 import { setUpLayout } from "./layout.js";
 
 const VIEWS = { home: "Home", inbox: "Inbox", starred: "Starred", sent: "Sent", drafts: "Drafts", all: "All mail", spam: "Spam", trash: "Trash" };
@@ -332,6 +332,7 @@ function actionsFor(chosen) {
     place !== "trash" && make("Trash", "trash", "trash", "#"),
     chosen.some((t) => t.unread) ? make("Mark read", "read", "mark_read", "Shift+I") : make("Mark unread", "unread", "mark_unread", "Shift+U"),
     label,
+    canMove() && { name: "Move to…", icon: "folder", key: "v", run: chooseMove },
     home && chosen.length === 1 && { name: "Sort…", icon: "move", run: ([id]) => chooseSorting(row(id)) },
   ].filter(Boolean);
 }
@@ -633,6 +634,64 @@ function chooseSorting(t) {
   menu.showModal();
 }
 
+/** Mail in spam or trash has to be taken out of there first. */
+const canMove = () => !inTrash() && (search || view !== "spam");
+
+/** Opens the list of labels to move conversations into: that label on, out of where they are. */
+function chooseMove(ids = targets()) {
+  const chosen = ids.map((id) => row(id) ?? (open?.thread.id === id ? open.summary : null)).filter((t) => t && !t.only_draft);
+  if (!chosen.length || !canMove()) return;
+  const menu = $("label-menu");
+  const from = account;
+  const move = (l) => {
+    menu.close();
+    if (working()) moveNow(l, chosen.map((t) => t.id));
+    else moveTo(chosen, l);
+  };
+  const here = search ? null : labelId();
+  const places = (labels ?? []).filter((l) => l.id !== here).map((l) => ({ name: l.name.toLowerCase(), l, el: h("li", {}, h("button", { type: "button", onclick: () => move(l) }, dot(l), l.name)) }));
+  const make = h("button", { type: "button", onclick: async () => {
+    make.disabled = true;
+    try {
+      const made = await invoke("create_label", { name: filter.value.trim() });
+      if (from !== account) return;
+      labelRun++; // A list asked for earlier does not have it yet.
+      labels = arrange([...(labels ?? []), made]);
+      drawAllLabels();
+      // Closing the box while it was being made means not to move.
+      if (menu.open && make.isConnected) move(made);
+    } catch (e) { menu.close(); failed(e); } finally { make.disabled = false; }
+  } });
+  const narrow = () => {
+    const text = filter.value.trim();
+    for (const p of places) p.el.hidden = !p.name.includes(text.toLowerCase());
+    make.hidden = !text || (labels ?? []).some((l) => l.name.toLowerCase() === text.toLowerCase());
+    make.textContent = `Create “${text}” and move`;
+  };
+  const filter = h("input", { type: "search", placeholder: "Find or create a label", "aria-label": "Find or create a label", autocomplete: "off", spellcheck: "false" });
+  filter.addEventListener("input", narrow);
+  filter.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    const text = filter.value.trim().toLowerCase();
+    const fits = places.find((p) => p.name === text) ?? places.find((p) => !p.el.hidden);
+    // Enter moves only to what was typed for.
+    if (e.key === "Enter" && text && fits) return move(fits.l);
+    (fits?.el.firstChild ?? make).focus();
+  });
+  narrow();
+  menu.replaceChildren(h("h2", { id: "label-title" }, chosen.length > 1 ? `Move ${chosen.length} conversations to` : "Move to"),
+    ...(labels ? [filter, h("ul", {}, ...places.map((p) => p.el)), make] : [h("p", {}, "Your labels have not loaded. Refresh, then try again.")]),
+    h("footer", {}, button("Cancel", () => menu.close())));
+  menu.showModal();
+}
+
+/** Resolves as `act` does. */
+function moveTo(chosen, to, quiet = false) {
+  const here = search ? null : labelId();
+  return setLabels(chosen, [to.id], ["INBOX", ...(here ? [here] : [])], quiet, `Moved to ${to.name}`);
+}
+
 /** Opens the label list for the conversations an action would apply to. */
 function chooseLabels(ids = targets()) {
   // Kept from here on, so a refresh behind the box cannot change what it is for.
@@ -697,12 +756,13 @@ function chooseLabels(ids = targets()) {
 }
 
 /** Resolves as `act` does. */
-async function setLabels(chosen, add, remove, quiet = false) {
+async function setLabels(chosen, add, remove, quiet = false, done = null) {
   const list = chosen.map((t) => row(t.id) ?? t);
+  const has = (t, l) => l === "INBOX" ? t.in_inbox : t.labels.includes(l);
   // What each one needs to get back to how it was, one request per kind.
   const back = new Map();
   for (const t of list) {
-    const change = { add: remove.filter((l) => t.labels.includes(l)), remove: add.filter((l) => !t.labels.includes(l)) };
+    const change = { add: remove.filter((l) => has(t, l)), remove: add.filter((l) => !has(t, l)) };
     const key = JSON.stringify(change);
     if (change.add.length || change.remove.length) back.set(key, { change, list: [...(back.get(key)?.list ?? []), t] });
   }
@@ -710,7 +770,9 @@ async function setLabels(chosen, add, remove, quiet = false) {
   const ids = new Set(list.map((t) => t.id));
   for (const t of list) t.labels = [...new Set([...t.labels, ...add])].filter((l) => !remove.includes(l));
   if (open && ids.has(open.thread.id)) open.summary.labels = list.find((t) => t.id === open.thread.id).labels;
-  if (!search && !working() && remove.includes(labelId())) {
+  const leavesInbox = remove.includes("INBOX");
+  if (leavesInbox) for (const t of list) t.in_inbox = false;
+  if (!search && (remove.includes(labelId()) && (done || !working()) || leavesInbox && (view === "inbox" || view === "home"))) {
     dropRows(ids);
     if (open && ids.has(open.thread.id)) closeThread();
   }
@@ -725,20 +787,23 @@ async function setLabels(chosen, add, remove, quiet = false) {
     await refresh(true);
     return false;
   }
+  if (leavesInbox) countUnread();
   const undo = async () => {
     lastUndo = null;
     try {
       for (const b of back.values()) await send({ label: b.change }, b.list);
       for (const b of back.values()) for (const t of b.list) {
         const now = row(t.id);
-        if (now) now.labels = [...new Set([...now.labels, ...b.change.add])].filter((l) => !b.change.remove.includes(l));
+        if (!now) continue;
+        now.labels = [...new Set([...now.labels, ...b.change.add])].filter((l) => !b.change.remove.includes(l));
+        if (b.change.add.includes("INBOX")) now.in_inbox = true;
       }
     } catch (e) { await failed(e); }
     return refresh(true);
   };
   if (quiet) return undo;
   lastUndo?.close();
-  const close = toast(list.length > 1 ? `Labels changed: ${list.length} conversations` : "Labels changed", { seconds: 8, actions: { Undo: undo } });
+  const close = toast(list.length > 1 ? `${done ?? "Labels changed"}: ${list.length} conversations` : done ?? "Labels changed", { seconds: 8, actions: { Undo: undo } });
   lastUndo = { close, run: undo };
 }
 
@@ -1034,7 +1099,7 @@ async function saveFile(m, a, from = {}) {
 // ---------- Keyboard ----------
 
 const HELP = [["Ctrl+K", "Do anything"], ["w", "Work through this list"], ["1 to 9, ← / →", "While doing that: label, previous / next mail"], ["j / k", "Next / previous"], ["o or Enter", "Open"], ["u or Esc", "Back to list"], ["x", "Select"], ["d", "No reply needed"],
-  ["e", "Archive"], ["#", "Trash"], ["s", "Star"], ["l", "Label"], ["z", "Undo"], ["Shift+I / Shift+U", "Mark read / unread"], ["c", "Compose"],
+  ["e", "Archive"], ["#", "Trash"], ["s", "Star"], ["l", "Label"], ["v", "Move to a label"], ["z", "Undo"], ["Shift+I / Shift+U", "Mark read / unread"], ["c", "Compose"],
   ["r / a / f", "Reply / all / forward"], ["Ctrl+Enter", "Send"], ["/", "Search"], ["g then h, i, s, t, d, a", "Home, inbox, starred, sent, drafts, all"],
   ["Ctrl+R", "Refresh"], ["?", "This list"]];
 
@@ -1112,7 +1177,7 @@ function keys(e) {
     x: () => threads[cursor] && toggle(threads[cursor].id),
     e: () => act("archive"), "#": () => view !== "trash" && act("trash"), Delete: () => view !== "trash" && act("trash"),
     s: () => act(at.every((t) => t.starred) ? "unstar" : "star"),
-    l: () => chooseLabels(), d: atHome() && (() => settle()),
+    l: () => chooseLabels(), v: () => chooseMove(), d: atHome() && (() => settle()),
     I: () => act("mark_read"), U: () => act("mark_unread"),
     z: () => { if (lastUndo) { lastUndo.close(); lastUndo.run(); } },
     c: () => compose(), r: last ? () => compose("reply", last) : atHome() && threads[cursor] && (() => answer(threads[cursor])), a: last && (() => compose("reply_all", last)), f: last && (() => compose("forward", last)),
@@ -1171,6 +1236,7 @@ setUpWork({
   threads: () => threads, row, labels: () => labels, dot, person: personOf, reply, inSpam: () => view === "spam" && !search,
   hasMore: () => !!next, loadMore: () => load(true),
   act: (action, ids) => act(action, ids, true), label: (t, add, remove) => setLabels([t], add, remove, true), chooseLabels: () => chooseLabels(),
+  canMove, chooseMove, move: (ids, to) => moveTo(ids.map(row).filter(Boolean), to, true),
   show: openThread, fetch: fetchThread,
   blank: (content) => { closeThread(); $("thread").replaceChildren(typeof content === "string" ? h("div", { class: "empty" }, content) : content); },
   /** Puts back what had left the list. */

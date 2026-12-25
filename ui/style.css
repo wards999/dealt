@@ -232,6 +232,8 @@ body:has(.working) #toasts { top: 10px; bottom: auto; left: 50%; translate: -50%
 .alike :focus-visible { outline-color: var(--ink); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips button { display: flex; align-items: center; gap: 8px; max-width: 220px; padding: 7px 10px 7px 13px; }
+.chips .into { font-weight: 650; }
+.chips .into svg { width: 17px; height: 17px; }
 .chips span:not(.dot) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chips button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
 #deck kbd { font-size: 11px; background: color-mix(in srgb, currentColor 13%, transparent); }
@@ -373,7 +375,8 @@ dialog h2 { margin: 0 0 14px; font: 640 26px/1.1 var(--display); letter-spacing:
 #label-menu input[type=search] { width: 100%; padding: 10px 16px; border: 0; border-radius: 99px; background: var(--hover); }
 #label-menu ul { max-height: 45vh; overflow-y: auto; margin: 10px 0; }
 #label-menu label { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 12px; cursor: pointer; overflow-wrap: anywhere; }
-#label-menu label:hover { background: var(--hover); }
+#label-menu li button { display: flex; gap: 10px; align-items: center; width: 100%; padding: 8px 10px; border: 0; border-radius: 12px; background: none; text-align: left; overflow-wrap: anywhere; }
+#label-menu :is(label, li button):hover { background: var(--hover); }
 #label-menu label input { accent-color: var(--accent); }
 #label-menu footer, #color-menu footer, #sort-menu footer { display: flex; gap: 8px; }
 kbd { background: var(--active); border-radius: 7px; padding: 2px 7px; font: 12px ui-monospace, Consolas, monospace; }
