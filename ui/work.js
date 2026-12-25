@@ -1,8 +1,9 @@
 // Working through a pile of mail: one conversation at a time, and whatever is
 // decided about it brings up the next.
-import { $, h, icon, avatar } from "./util.js";
+import { $, h, icon, avatar, shortDate } from "./util.js";
 
 const CHIPS = 9; // one for each number key
+const BESIDE = 8; // shown at each side
 const AHEAD = 10; // fewer than this left: get another page
 
 let use = null; // what the page can do, see setUpWork
@@ -185,12 +186,11 @@ function toggleLabel(id) {
   else labelNow([id], []);
 }
 
-async function undo() {
+async function undo(step = work.history.at(-1)) {
   const w = work;
-  const step = w.history.at(-1);
   if (!step || w.busy) return;
   w.busy = true;
-  w.history.pop();
+  w.history.splice(w.history.indexOf(step), 1);
   draw();
   const run = await step.undo;
   if (run) await run();
@@ -202,13 +202,13 @@ async function undo() {
   next();
 }
 
+const leftAsIs = (step) => step.kind === "keep" || step.kind === "mark_unread";
 /** The last mail that was left as it is. */
-const passed = (w) => w.history.findLast((s) => s.kind === "keep" || s.kind === "mark_unread");
+const passed = (w) => w.history.findLast(leftAsIs);
 
 /** Goes back to it. What was archived or deleted since stays so. */
-async function previous() {
+async function previous(step = passed(work)) {
   const w = work;
-  const step = passed(w);
   if (!step || w.busy) return;
   w.busy = true;
   w.history.splice(w.history.indexOf(step), 1);
@@ -221,6 +221,34 @@ async function previous() {
   step.items = step.items.filter((t) => !use.row(t.id)).map((t) => ({ ...t, unread: step.kind === "mark_unread" }));
   step.back();
   next();
+}
+
+/** Takes one from further on first. The one shown comes right after it. */
+function jump(id) {
+  const w = work;
+  if (w.busy || !w.queue.includes(id)) return;
+  w.queue = [id, ...(w.now ? [w.now] : []), ...w.queue.filter((other) => other !== id)];
+  next();
+}
+
+const VERDICTS = { archive: "Archived", trash: "Deleted", move: "Moved", move_to_inbox: "Not spam", keep: "Left as is", mark_unread: "Left unread" };
+
+/** What is around the mail shown, where there is room for it. */
+function drawSides(w) {
+  const card = (t, note, title, onclick) => {
+    const { name, key } = use.person(t);
+    return h("button", { type: "button", class: "beside", title, onclick }, avatar(name, key), h("span", { class: "from" }, name), h("span", { class: "note" }, note),
+      h("span", { class: "subject" }, t.subject || "(no subject)"), h("span", { class: "snippet" }, t.snippet));
+  };
+  const show = (place, name, cards) => $(place).replaceChildren(...(cards.length ? [h("h3", {}, name), ...cards] : []));
+  const coming = w.queue.slice(0, BESIDE).map((id) => use.row(id)).filter(Boolean);
+  show("ahead", "Up next", coming.map((t) => card(t, w.arrived.has(t.id) ? "Just arrived" : shortDate(t.date_ms), "Go to this one now", () => jump(t.id))));
+  const past = w.history.filter((s) => s.kind !== "label").slice(-BESIDE).reverse();
+  show("done", "Done", past.map((s) => {
+    const n = s.items.length;
+    return card(s.items[0], n > 1 ? `${VERDICTS[s.kind]} · ${n} mails` : VERDICTS[s.kind],
+      leftAsIs(s) ? "Go back to this one" : "Undo this and go back to it", () => leftAsIs(s) ? previous(s) : undo(s));
+  }));
 }
 
 /** Others from the same sender that are still to come. */
@@ -246,9 +274,10 @@ function draw() {
     h("div", { class: "left", role: "status" }, h("b", {}, count), ` left · ${w.name}`),
     following && !w.finished ? h("div", { class: "following" }, w.arrived.has(following.id) ? "Just arrived" : "Next", avatar(use.person(following).name, use.person(following).key),
       h("span", {}, following.subject || "(no subject)")) : h("div", { class: "following" }),
-    h("button", { type: "button", onclick: undo, disabled: w.history.length && !w.busy ? null : "", title: "Undo (z)" }, "Undo"),
+    h("button", { type: "button", onclick: () => undo(), disabled: w.history.length && !w.busy ? null : "", title: "Undo (z)" }, "Undo"),
     h("div", { class: "progress" }));
   $("work-top").lastChild.style.setProperty("--done", share);
+  drawSides(w);
   $("deck").hidden = !t;
   if (!t) return;
   const person = use.person(t);
@@ -262,7 +291,7 @@ function draw() {
       t.in_inbox ? big("Archive", "archive", "E", () => decide("archive")) : use.inSpam() ? big("Not spam", "inbox", "E", () => decide("move_to_inbox")) : "",
       big("Reply", "sent", "R", use.reply),
       big("Leave unread", "unread", "Shift+U", () => decide("mark_unread")),
-      h("button", { type: "button", class: "do back", onclick: previous, disabled: passed(w) && !w.busy ? null : "", title: "Previous (←)", "aria-label": "Previous" }, icon("previous")),
+      h("button", { type: "button", class: "do back", onclick: () => previous(), disabled: passed(w) && !w.busy ? null : "", title: "Previous (←)", "aria-label": "Previous" }, icon("previous")),
       big("Next", "next", "→", () => decide("keep"), "keep")),
     h("div", { class: "chips" }, use.canMove() ? h("button", { type: "button", class: "into colored", onclick: () => use.chooseMove([w.now]), title: `Move to a ${use.words().place}, out of the inbox (v)` }, icon("folder"), "Move to…", h("kbd", {}, "V")) : null, ...chips.map((l, i) => l && h("button", { type: "button", "aria-pressed": String(t.labels.includes(l.id)), title: `${l.name} (${i + 1})`,
       onclick: () => toggleLabel(l.id) }, use.dot(l), h("span", {}, l.name), h("kbd", {}, String(i + 1)))),
@@ -294,8 +323,8 @@ export function workKey(e) {
   const run = /^[1-9]$/.test(e.key) ? () => toggleLabel(work.chips[e.key - 1]) : {
     e: () => { const t = use.row(work.now); if (t?.in_inbox) decide("archive"); else if (t && use.inSpam()) decide("move_to_inbox"); },
     "#": () => decide("trash"), Delete: () => decide("trash"),
-    ArrowRight: () => decide("keep"), j: () => decide("keep"), ArrowLeft: previous, k: previous, U: () => decide("mark_unread"),
-    z: undo, l: () => work.now && use.chooseLabels(), v: () => work.now && use.chooseMove([work.now]), Escape: stopWork, u: stopWork,
+    ArrowRight: () => decide("keep"), j: () => decide("keep"), ArrowLeft: () => previous(), k: () => previous(), U: () => decide("mark_unread"),
+    z: () => undo(), l: () => work.now && use.chooseLabels(), v: () => work.now && use.chooseMove([work.now]), Escape: stopWork, u: stopWork,
     Enter: () => work.finished && stopWork(),
   }[e.key];
   if (!run) return false;

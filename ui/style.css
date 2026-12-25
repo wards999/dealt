@@ -308,7 +308,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: roun
 
 /* ---------- Working through a pile ---------- */
 
-#work-top, #deck { display: none; }
+#work-top, #deck, .side { display: none; }
 #app.working, #app.working.at-home:not(.reading) { grid-template-columns: minmax(0, 1fr); }
 #app.working :is(#sidebar, #list-pane, #dock-bar) { display: none; }
 #app.working #thread-pane { display: flex !important; }
@@ -330,6 +330,27 @@ body:has(.working) #toasts { top: 10px; bottom: auto; left: 50%; translate: -50%
 #work-top .progress { position: absolute; left: 12px; right: 24px; bottom: 5px; height: 5px; border-radius: 9px; background: var(--active); overflow: hidden; }
 #work-top .progress::after { content: ""; position: absolute; inset: 0; border-radius: 9px; background: var(--who); transform-origin: left; transform: scaleX(var(--done)); }
 .working #deck:not([hidden]) { display: flex; flex-direction: column; gap: 8px; padding: 0 24px 6px 12px; }
+/* The mail before and after, in the empty space beside the one shown. */
+@media (min-width: 1360px) {
+  .working #thread-pane { position: relative; }
+  .working .side { position: absolute; top: 14px; bottom: 0; width: min(420px, calc(50% - 494px)); display: flex; flex-direction: column; gap: 8px; overflow: hidden; padding: 4px;
+    -webkit-mask-image: linear-gradient(#000 45%, transparent); mask-image: linear-gradient(#000 45%, transparent); }
+  #done { right: calc(50% + 478px); }
+  #ahead { left: calc(50% + 478px); }
+  .side h3 { margin: 6px 12px 4px; font-size: 14px; font-weight: 650; color: var(--quiet); }
+  .working #work-top .following { visibility: hidden; }
+}
+.beside { flex: none; display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 1px 10px; align-items: baseline; padding: 12px 14px; border: 0; border-radius: 20px; text-align: left; background: var(--hover); filter: grayscale(1); transition: filter .2s, background .2s; }
+.beside:is(:hover, :focus-visible) { filter: none; background: var(--panel); }
+.beside .avatar { grid-row: 1 / 4; align-self: start; width: 30px; height: 30px; font-size: 10px; }
+.beside .from { font-weight: 650; }
+.beside .note { font-size: 13px; color: var(--quiet); }
+.beside .subject, .beside .snippet { grid-column: 2 / 4; }
+.beside :is(.from, .subject, .snippet) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.beside .snippet { color: var(--quiet); font-size: 14px; }
+.side h3 + .beside { padding: 16px; }
+.side h3 + .beside .subject { margin: 4px 0; font: 640 20px/1.25 var(--display); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.side h3 + .beside .snippet { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
 .state { width: fit-content; margin-bottom: 12px; padding: 3px 11px; border: 1.5px solid var(--ink); border-radius: 99px; font-size: 13px; font-weight: 650; }
 .state.new { background: var(--ink); color: #fff; }
 .alike { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }

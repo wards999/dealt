@@ -37,6 +37,9 @@ label you are looking at. **Label…** (`l`) only changes the labels.
 You can also drag mail from the list onto a label, **Inbox** or **Trash** in the
 sidebar. Tick several first to drag them together.
 
+In a wide window, **Work through** shows the next mails at the right and the ones you dealt
+with at the left. Click one to go to it; what you did with it is undone first.
+
 ## Week
 
 **Week** shows the last 7 days side by side with the mail of each: strong colors
