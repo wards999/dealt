@@ -11,6 +11,7 @@ let accounts = null;
 let box = 0;
 const outgoing = new Map(); // held or being sent, by outbox number
 const early = new Map(); // results that arrived before send() returned
+const stopped = new Set(); // stopped by closing the app before send() returned
 let options = {};
 
 const isEmpty = (d) =>
@@ -101,7 +102,7 @@ function showState(d, text, bad = false) {
 /** Stores everything that is open. False if something could not be stored. */
 export async function flushDrafts() {
   const results = await Promise.allSettled([current, ...parked].filter(Boolean).map(store));
-  return results.every((r) => r.status === "fulfilled");
+  return results.every((r) => r.status === "fulfilled") && ![current, ...parked].some((d) => d?.sending);
 }
 
 // ---------- Files and photos ----------
@@ -203,7 +204,7 @@ function show(d, error) {
   if (current) park();
   current = d;
   place(options.dock(d));
-  d.stopped = false;
+  d.stopped = Boolean(d.sending);
   const account = accounts[d.mailbox];
   $("from").replaceChildren(...account.send_as.map((a) =>
     h("option", { value: a.email }, a.name ? `${a.name} <${a.email}>` : a.email)));
@@ -218,6 +219,7 @@ function show(d, error) {
   const showCc = Boolean(d.cc || d.bcc);
   for (const el of document.querySelectorAll(".cc")) el.hidden = !showCc;
   $("add-cc").hidden = showCc;
+  $("to-all").hidden = d.mode !== "reply" || !d.others;
   $("signature").hidden = !Object.keys(account.signatures).length;
   $("send").disabled = false;
   showError(error);
@@ -308,7 +310,7 @@ export async function compose(mode = "new", source = null, preset = {}) {
     return;
   }
   show(fresh({
-    mode, mailbox, source_id: source?.id ?? null, quote: mode !== "new", has_quote: mode !== "new",
+    mode, mailbox, others: Boolean(source) && options.audience(source) > 1, source_id: source?.id ?? null, quote: mode !== "new", has_quote: mode !== "new",
     source_files: mode === "forward" ? source.attachments.filter((a) => !a.inline) : [],
     ...start, ...preset,
   }));
@@ -344,10 +346,65 @@ function mailto(link) {
 
 // ---------- Sending ----------
 
+/**
+ * Shows the finished message and asks. Resolves to its number if it is to be
+ * sent, and to null otherwise. Nothing can be sent without having been here.
+ */
+function check(d) {
+  const box = $("send-check");
+  const facts = h("dl");
+  const doubts = h("p", { class: "doubts", role: "alert", hidden: true });
+  const file = h("ul", { class: "files" });
+  const body = h("div", { class: "mail" }, mailFrame(`<!doctype html><style>html,body{margin:0}body{padding:8px;display:flow-root;font:14px/1.5 Arial,Helvetica,sans-serif;overflow-wrap:anywhere;overflow-y:hidden}</style>${d.html || "<br>"}`));
+  const quote = h("details", { hidden: !(d.quote && d.has_quote) }, h("summary", {}, "The original message goes along"));
+  quote.addEventListener("toggle", async () => {
+    if (!quote.open || quote.children.length > 1) return;
+    const place = quote.appendChild(h("div", { class: "mail" }));
+    const original = await invoke("quoted_body", { id: d.source_id, mode: d.mode, mailbox: d.mailbox }).catch((e) => { place.textContent = errorText(e); });
+    if (original) place.append(mailFrame(original.document));
+  });
+  const no = h("button", { type: "button", onclick: () => box.close() }, "Keep writing");
+  const yes = h("button", { type: "button", class: "primary", disabled: true, onclick: () => box.close("send") }, "Send");
+  const since = Date.now();
+  let id = null;
+  box.returnValue = "";
+  box.replaceChildren(h("h2", { id: "send-title" }, "Check before sending"), h("div", { class: "letter" }, facts, doubts, body, quote, file), h("footer", {}, no, yes));
+  box.showModal();
+  no.focus();
+
+  const { draftId, ...message } = parcel(d);
+  invoke("preview", message).then((p) => {
+    const names = (list) => list.map((a) => a.name ? `${a.name} <${a.email}>` : a.email).join(", ");
+    const line = (name, value) => value ? [h("dt", {}, name), h("dd", {}, value)] : [];
+    facts.replaceChildren(...line("To", names(p.to)), ...line("Cc", names(p.cc)), ...line("Bcc", names(p.bcc)),
+      ...line("From", names([p.from].filter(Boolean))), ...line("Subject", p.subject || "(no subject)"));
+    file.replaceChildren(...p.files.map(([name, size]) => h("li", {}, h("span", { class: "name" }, name), h("span", { class: "quiet" }, fileSize(size)))));
+    const people = p.to.length + p.cc.length + p.bcc.length;
+    const empty = !d.html.replace(/<(?!img)[^>]*>|&nbsp;|\s/gi, "");
+    doubts.textContent = [people > 1 && `This goes to ${people} people.`, empty && "You have not written anything.", !p.subject && "There is no subject."].filter(Boolean).join(" ");
+    doubts.hidden = !doubts.textContent;
+    id = p.id;
+    // The second click of a double click must not land on it.
+    setTimeout(() => { yes.disabled = false; }, Math.max(0, 900 - (Date.now() - since)));
+  }, (e) => {
+    if (!box.open || !no.isConnected) return;
+    box.close();
+    if (current === d) showError(errorText(e));
+  });
+  return new Promise((done) => box.addEventListener("close", () => done(box.returnValue === "send" ? id : null), { once: true }));
+}
+
+/** The only place that sends, and only what `check` returned. */
 async function send() {
-  if (!current || $("send").disabled) return;
+  if (!current || $("send-check").open) return;
   const d = save();
+  if (d.sending) return showError("This message is already being sent.");
   if (d.adding) return showError("Files are still being added. Try again in a moment.");
+  showError();
+  const id = await check(d);
+  if (id === null) return current === d ? $("editor").focus() : undefined;
+  if (current !== d || d.sending) return;
+  d.sending = true;
   $("send").disabled = true;
   showError();
   // A save that ends after the message has gone would leave a stray draft.
@@ -356,9 +413,10 @@ async function send() {
   await d.storing?.catch(() => {});
   let held;
   try {
-    held = await invoke("send", parcel(d));
+    held = await invoke("send", { id, draftId: d.draft_id ?? null });
   } catch (e) {
     d.stopped = false;
+    d.sending = false;
     if (unsaved(d)) schedule(d);
     if (current === d) showError(errorText(e));
     else toast(errorText(e));
@@ -371,11 +429,25 @@ async function send() {
   const close = toast("Sending…", { seconds: held.seconds, actions: { Undo: async () => {
     if (await invoke("undo_send", { id: held.id })) {
       outgoing.delete(held.id);
+      d.sending = false;
       show(d);
     } else toast("Too late to undo: the message is on its way");
   } } });
   outgoing.set(held.id, { draft: d, close });
+  if (stopped.delete(held.id)) return notSent([held.id]);
   if (early.has(held.id)) finished(early.get(held.id));
+}
+
+/** The app was being closed while these were still waiting to go out. */
+function notSent(ids) {
+  for (const id of ids) {
+    const sent = outgoing.get(id);
+    if (!sent) { stopped.add(id); continue; }
+    outgoing.delete(id);
+    sent.close();
+    sent.draft.sending = false;
+    show(sent.draft, "Not sent, because you closed the app while it was waiting to go out. Send it again, or close the app to keep it in Drafts.");
+  }
 }
 
 function finished(result) {
@@ -384,6 +456,7 @@ function finished(result) {
   early.delete(result.id);
   outgoing.delete(result.id);
   sent.close();
+  sent.draft.sending = false;
   if (result.error) {
     const text = errorText(result.error);
     toast(`Not sent. ${text}`, { seconds: 0, actions: { "Open message": () => show(sent.draft, text) } });
@@ -395,7 +468,13 @@ function finished(result) {
 }
 
 function keys(e) {
-  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); }
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (!e.repeat) send(); }
+  else if (e.key === "Enter" && e.target.closest?.(".fields") && e.target.tagName === "INPUT") {
+    // On to the next field. In a form, Enter would otherwise send.
+    e.preventDefault();
+    const fields = ["to", "cc", "bcc", "subject", "editor"].map($).filter((el) => el.offsetParent);
+    fields[fields.indexOf(e.target) + 1]?.focus();
+  }
   else if (e.key === "Escape") {
     e.preventDefault();
     if (!closePopover()) park();
@@ -446,10 +525,25 @@ function setUpDropping() {
 export function setUpCompose(given) {
   options = given;
   listen("send-result", ({ payload }) => finished(payload));
+  listen("not-sent", ({ payload }) => notSent(payload));
   listen("mailto", ({ payload }) => accounts && mailto(payload));
   listen("save-drafts", async () => invoke("finish_closing", { saved: await flushDrafts() }));
 
-  $("compose").addEventListener("submit", (e) => { e.preventDefault(); send(); });
+  $("compose").addEventListener("submit", (e) => e.preventDefault());
+  $("send").addEventListener("click", send);
+  $("to-all").addEventListener("click", async () => {
+    const d = current;
+    const all = await invoke("template", { mode: "reply_all", sourceId: d.source_id, mailbox: d.mailbox }).catch((e) => showError(errorText(e)));
+    if (!all || current !== d) return;
+    d.mode = "reply_all";
+    $("to").value = all.to;
+    $("cc").value = all.cc;
+    if (all.cc) $("add-cc").click();
+    $("to-all").hidden = true;
+    $("compose-title").textContent = "Reply to all";
+    changed();
+    $("editor").focus();
+  });
   $("close-compose").addEventListener("click", putAway);
   $("discard").addEventListener("click", discard);
   $("discard").append(icon("trash"));

@@ -79,7 +79,7 @@
     </header>
     <div class="fields">
       <label id="from-row"><span>From</span><select id="from"></select></label>
-      <label><span>To</span><input id="to" autocomplete="off" spellcheck="false"><button type="button" id="add-cc" class="link">Cc/Bcc</button></label>
+      <label><span>To</span><input id="to" autocomplete="off" spellcheck="false"><button type="button" id="to-all" class="link">Reply to all</button><button type="button" id="add-cc" class="link">Cc/Bcc</button></label>
       <label class="cc"><span>Cc</span><input id="cc" autocomplete="off" spellcheck="false"></label>
       <label class="cc"><span>Bcc</span><input id="bcc" autocomplete="off" spellcheck="false"></label>
       <label id="subject-row"><span>Subject</span><input id="subject" autocomplete="off"></label>
@@ -96,7 +96,7 @@
     <p id="compose-error" class="error" role="alert" hidden></p>
     <div id="format-bar" role="toolbar" aria-label="Formatting"></div>
     <footer>
-      <button id="send" class="primary" title="Send (Ctrl+Enter)">Send</button>
+      <button type="button" id="send" class="primary">Send</button>
       <span id="compose-tools"></span>
       <span id="save-state" class="quiet" role="status"></span>
       <button type="button" id="discard" class="tool" title="Discard draft" aria-label="Discard draft"></button>
@@ -110,6 +110,7 @@
   <dialog id="viewer" aria-label="Photo"></dialog>
   <dialog id="color-menu" aria-labelledby="color-title"></dialog>
   <dialog id="sort-menu" aria-labelledby="sort-title"></dialog>
+  <dialog id="send-check" aria-labelledby="send-title"></dialog>
   <dialog id="label-menu" aria-labelledby="label-title"></dialog>
 </body>
 </html>

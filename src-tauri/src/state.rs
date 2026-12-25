@@ -1,5 +1,5 @@
 use mailcore::client::Client;
-use mailcore::compose::{random_token, EditorImage, File, InlineFile};
+use mailcore::compose::{random_token, EditorImage, File, InlineFile, Outgoing};
 use mailcore::html::ImageRef;
 use mailcore::images::ImageFetcher;
 use mailcore::message::Message;
@@ -9,7 +9,7 @@ use mailcore::{Error, Result};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{watch, Notify};
+use tokio::sync::Notify;
 
 /// Where the reading pane loads pictures from. The app answers these requests
 /// itself; see `images`.
@@ -25,13 +25,21 @@ pub struct Mailbox {
     pub client: Arc<Client>,
 }
 
+pub struct Previewed {
+    pub id: u64,
+    pub client: Arc<Client>,
+    pub message: Outgoing,
+}
+
 pub struct App {
     mailboxes: Mutex<Vec<Mailbox>>,
     /// The built-in sample mailboxes are open instead of a real one.
     pub sample: AtomicBool,
     pub outbox: Outbox,
-    /// Turns true when the app is closing: held mail goes out at once.
-    pub closing: watch::Sender<bool>,
+    /// The message in the preview. Nothing else can be sent.
+    pub previewed: Mutex<Option<Previewed>>,
+    /// The app closes as soon as the mail on its way is out.
+    pub closing: AtomicBool,
     /// Something typed is not in Gmail's Drafts yet.
     pub writing: AtomicBool,
     /// Counts attempts to close, so a late reminder knows it is out of date.
@@ -57,7 +65,8 @@ impl App {
             mailboxes: Mutex::default(),
             sample: AtomicBool::new(false),
             outbox: Outbox::default(),
-            closing: watch::channel(false).0,
+            previewed: Mutex::default(),
+            closing: AtomicBool::new(false),
             writing: AtomicBool::new(false),
             close_attempt: AtomicU64::new(0),
             stop_sign_in: Notify::new(),
@@ -84,11 +93,12 @@ impl App {
         *self.mailboxes.lock().unwrap() = mailboxes;
         self.sample.store(sample, Ordering::SeqCst);
         *self.choices.lock().unwrap() = None;
+        *self.previewed.lock().unwrap() = None;
         self.images.lock().unwrap().clear();
         self.files.lock().unwrap().clear();
     }
 
-    fn next(&self) -> u64 {
+    pub fn next(&self) -> u64 {
         self.counter.fetch_add(1, Ordering::SeqCst)
     }
 

@@ -62,7 +62,7 @@ conversation at a time. What you decide brings up the next:
 | `1` to `9` | Put on or take off one of the labels shown |
 | `l` | All labels, or a new one |
 | `v` | Move to a label: puts it on and takes the mail out of the inbox |
-| `r` | Reply |
+| `r` | Reply, to the sender only |
 | `z` | Undo, as often as you like |
 | `Esc` | Stop |
 
@@ -175,8 +175,9 @@ your browser.
 **Permission.** The app asks for one scope, `gmail.modify`: read, send, label,
 archive and trash. It cannot delete mail permanently.
 
-**Sending.** A message is held for 8 seconds so you can undo it. Closing the app
-in that time sends it first. If the connection drops while sending, the app does
+**Sending.** Every message is first shown as it will go out, with everyone who gets
+it. Only **Send** in that preview sends it, and no shortcut does. It is then held
+for 8 seconds so you can undo it. Closing the app in that time stops it. If the connection drops while sending, the app does
 not retry by itself, since that could send twice.
 
 **Drafts.** What you write is saved to Gmail's Drafts a second or two after you

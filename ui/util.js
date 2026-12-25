@@ -113,7 +113,8 @@ export function toast(text, { actions = {}, seconds = 6 } = {}) {
       h("button", { type: "button", onclick: () => { close(); run(); } }, label)));
   const timer = seconds ? setTimeout(close, seconds * 1000) : 0;
   $("toasts").append(el);
-  while ($("toasts").children.length > 4) $("toasts").firstChild.remove();
+  // Those with an Undo stay longest.
+  while ($("toasts").children.length > 4) ([...$("toasts").children].find((t) => !t.querySelector("button")) ?? $("toasts").firstChild).remove();
   return close;
 }
 

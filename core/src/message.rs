@@ -219,6 +219,11 @@ fn date_ms(v: &Value) -> i64 {
     text_of(v, "internalDate").parse().unwrap_or(0)
 }
 
+/// Reads a finished message the way it would be read after arriving.
+pub fn parse_raw(raw: &[u8]) -> Message {
+    parse_message(&serde_json::json!({"payload": crate::mock::payload_from_raw(raw)}))
+}
+
 pub fn parse_message(v: &Value) -> Message {
     let payload = &v["payload"];
     let mut found = Found::default();

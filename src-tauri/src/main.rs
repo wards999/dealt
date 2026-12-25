@@ -53,6 +53,7 @@ fn main() {
             commands::drop_files,
             commands::template,
             commands::set_writing,
+            commands::preview,
             commands::send,
             commands::undo_send,
             commands::attachment_picture,
@@ -138,9 +139,22 @@ fn may_close(handle: &AppHandle) -> bool {
 /// How long the page gets to store what is being written before asking.
 const CLOSING_LIMIT: Duration = Duration::from_secs(10);
 
-/// Closes the app without losing a message: has the page store one being
-/// written, and sends the ones still held for undo.
+/// Gives messages still held for undo back to the page. Closing the app must
+/// never send one: it may be how somebody tries to stop it.
+fn stop_held(handle: &AppHandle) -> bool {
+    let held = handle.state::<Arc<App>>().outbox.stop_all();
+    if held.is_empty() {
+        return false;
+    }
+    let _ = handle.emit("not-sent", held);
+    true
+}
+
+/// Closes the app without losing a message: has the page store one being written.
 fn close(handle: &AppHandle) {
+    if stop_held(handle) {
+        return;
+    }
     let app = handle.state::<Arc<App>>().inner().clone();
     if !app.writing.load(Ordering::SeqCst) {
         return finish(handle);
@@ -181,6 +195,9 @@ fn finish_closing(handle: &AppHandle, saved: bool) {
 }
 
 fn finish(handle: &AppHandle) {
+    if stop_held(handle) {
+        return;
+    }
     let app = handle.state::<Arc<App>>();
     if app.outbox.is_idle() {
         handle.exit(0);
@@ -189,17 +206,17 @@ fn finish(handle: &AppHandle) {
     if let Some(window) = handle.get_webview_window("main") {
         let _ = window.hide();
     }
-    app.closing.send_replace(true);
+    app.closing.store(true, Ordering::SeqCst);
 }
 
 /// When closing waited for a message: leave once all are out, or come back and
 /// show what went wrong.
 fn after_send(handle: &AppHandle, app: &App, failed: bool) {
-    if !*app.closing.borrow() {
+    if !app.closing.load(Ordering::SeqCst) {
         return;
     }
     if failed {
-        app.closing.send_replace(false);
+        app.closing.store(false, Ordering::SeqCst);
         if let Some(window) = handle.get_webview_window("main") {
             let _ = window.show();
             let _ = window.set_focus();

@@ -46,8 +46,9 @@ impl Outbox {
         self.inner.lock().unwrap().sending -= 1;
     }
 
-    pub fn held_ids(&self) -> Vec<u64> {
-        self.inner.lock().unwrap().held.keys().copied().collect()
+    /// Stops everything still held. Returns which messages those were.
+    pub fn stop_all(&self) -> Vec<u64> {
+        self.inner.lock().unwrap().held.drain().map(|(id, _)| id).collect()
     }
 
     /// Nothing is waiting or on its way.
@@ -76,5 +77,9 @@ mod tests {
         assert!(!outbox.is_idle(), "still on its way");
         outbox.sent();
         assert!(outbox.is_idle());
+
+        let c = outbox.hold(message());
+        assert_eq!(outbox.stop_all(), [c]);
+        assert!(outbox.take(c).is_none() && outbox.is_idle(), "stopped, so never sent");
     }
 }

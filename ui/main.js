@@ -1022,10 +1022,14 @@ function audience(m) {
   return all.filter((a) => a && !isMe(a) && !seen.has(a.email.toLowerCase()) && seen.add(a.email.toLowerCase()));
 }
 
+/** To the sender alone. Writing to everyone is always a choice of its own. */
 function reply() {
   const m = newest();
-  if (m) return compose(audience(m).length > 1 ? "reply_all" : "reply", m);
+  if (m) return compose("reply", m);
 }
+
+/** Who a plain reply goes to. */
+const answered = (m) => isMe(m.from ?? { email: "" }) ? m.to : m.reply_to.length ? m.reply_to : [m.from].filter(Boolean);
 
 /** Opens a conversation, ready to write. */
 async function answer(t) {
@@ -1042,13 +1046,13 @@ function drawDock() {
   if (writing && !$("dock-bar").hidden) requestAnimationFrame(() => { $("thread").scrollTop = $("thread").scrollHeight; });
   $("dock-bar").hidden = writing;
   if (!m) return;
-  const people = audience(m);
+  const people = answered(m);
   // Shops and machines keep their whole name.
   const names = people.map((a) => people.length > 1 ? (a.name ?? a.email).split(/[\s@]/)[0] : a.name ?? a.email);
   const shown = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} others`] : names.length ? names : ["yourself"];
   $("dock-bar").replaceChildren(
     h("button", { type: "button", class: "write", onclick: reply }, `Write to ${new Intl.ListFormat("en", { type: "conjunction" }).format(shown)}`),
-    ...(people.length > 1 ? [button("Reply", () => compose("reply", m), "r")] : []), button("Forward", () => compose("forward", m), "f"));
+    ...(audience(m).length > 1 ? [button("Reply to all", () => compose("reply_all", m), "a")] : []), button("Forward", () => compose("forward", m), "f"));
 }
 
 /** Lets a tile on the home screen grow into its conversation, and back. */
@@ -1290,7 +1294,7 @@ async function saveFile(m, a, from = {}) {
 
 const HELP = [["Ctrl+K", "Do anything"], ["w", "Work through this list"], ["1 to 9, ← / →", "While doing that: label, previous / next mail"], ["j / k", "Next / previous"], ["o or Enter", "Open"], ["u or Esc", "Back to list"], ["x", "Select"], ["d", "No reply needed"],
   ["e", "Archive"], ["#", "Trash"], ["s", "Star"], ["l", "Label"], ["v", "Move to a label"], ["z", "Undo"], ["Shift+I / Shift+U", "Mark read / unread"], ["c", "Compose"],
-  ["r / a / f", "Reply / all / forward"], ["Ctrl+Enter", "Send"], ["/", "Search"], ["g then h, w, i, s, t, d, a", "Home, week, inbox, starred, sent, drafts, all"], ["← / →, t", "In the week: other days, today"],
+  ["r / a / f", "Reply / all / forward"], ["Ctrl+Enter", "Check and send"], ["/", "Search"], ["g then h, w, i, s, t, d, a", "Home, week, inbox, starred, sent, drafts, all"], ["← / →, t", "In the week: other days, today"],
   ["Ctrl+R", "Refresh"], ["?", "This list"]];
 
 function showHelp() {
@@ -1423,7 +1427,7 @@ document.addEventListener("keydown", keys);
 setUpCompose({
   // A reply is written under the conversation it belongs to, if that is open.
   dock: (d) => d.mode !== "forward" && d.source_id && open?.thread.messages.some((m) => m.id === d.source_id) ? $("dock") : null,
-  changed: drawDock,
+  changed: drawDock, audience: (m) => audience(m).length,
   afterSend: () => refresh(true, true), afterSave: () => { if (view === "drafts" && !search) refresh(true); },
 });
 setUpLayout();

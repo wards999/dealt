@@ -1,6 +1,6 @@
 //! Everything the interface can ask for.
 
-use crate::state::{App, Mailbox};
+use crate::state::{App, Mailbox, Previewed};
 use crate::{keychain, IMAGE_BASE};
 use futures::stream::{self, StreamExt};
 use mailcore::address::Address;
@@ -609,20 +609,50 @@ struct SendResult {
     error: Option<Error>,
 }
 
-/// Holds the message for a few seconds, then sends it. The outcome arrives as a
-/// `send-result` event.
+/// A finished message as it would go out, read back from the message itself.
+#[derive(Serialize)]
+pub struct Preview {
+    id: u64,
+    from: Option<Address>,
+    to: Vec<Address>,
+    cc: Vec<Address>,
+    bcc: Vec<Address>,
+    subject: String,
+    /// Name and size.
+    files: Vec<(String, u64)>,
+}
+
+/// Builds the message for the preview. Only what this returned can be sent.
 #[tauri::command]
-pub async fn send(app: Shared<'_>, mailbox: usize, handle: AppHandle, draft: Draft, files: Vec<u64>, photos: Vec<u64>, draft_id: Option<String>) -> Result<Held> {
+pub async fn preview(app: Shared<'_>, mailbox: usize, draft: Draft, files: Vec<u64>, photos: Vec<u64>) -> Result<Preview> {
     let client = app.client(mailbox)?;
     let message = check(&app, client.prepare(&draft, app.files(&files)?, app.photos(&photos)?, Stage::Sending).await)?;
+    let m = mailcore::message::parse_raw(&message.raw);
+    let id = app.next();
+    *app.previewed.lock().unwrap() = Some(Previewed { id, client, message });
+    Ok(Preview {
+        id,
+        from: m.from,
+        to: m.to,
+        cc: m.cc,
+        bcc: m.bcc,
+        subject: m.subject,
+        files: m.attachments.into_iter().filter(|a| !a.inline).map(|a| (a.filename, a.size)).collect(),
+    })
+}
+
+/// Holds the previewed message for a few seconds, then sends it. The outcome
+/// arrives as a `send-result` event.
+#[tauri::command]
+pub async fn send(app: Shared<'_>, handle: AppHandle, id: u64, draft_id: Option<String>) -> Result<Held> {
+    // Taken out, so that one preview sends once.
+    let ready = app.previewed.lock().unwrap().take_if(|p| p.id == id);
+    let Previewed { client, message, .. } =
+        ready.ok_or_else(|| Error::invalid("Not sent: this message has to be checked again first."))?;
     let id = app.outbox.hold(message);
     let app = app.inner().clone();
     tauri::async_runtime::spawn(async move {
-        let mut closing = app.closing.subscribe();
-        tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs(UNDO_SECONDS)) => {}
-            _ = closing.wait_for(|c| *c) => {}
-        }
+        tokio::time::sleep(Duration::from_secs(UNDO_SECONDS)).await;
         let Some(message) = app.outbox.take(id) else { return };
         let error = check(&app, client.send(message).await).err();
         if let (None, Some(draft_id)) = (&error, draft_id) {
