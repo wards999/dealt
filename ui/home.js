@@ -31,6 +31,16 @@ function tile(t, use, size) {
   return el;
 }
 
+/** Mail in the new part, which stays there for a while once it is read. */
+function newTile(t, use, size) {
+  const el = t.place === "reply" ? tile(t, use, size) : plainTile(t, use);
+  if (!t.unread) {
+    el.classList.add("seen");
+    el.querySelector(".date").before(h("span", { class: "seen-mark" }, icon("check"), "Read"));
+  }
+  return el;
+}
+
 /** New mail that asks for nothing. */
 function plainTile(t, use) {
   const el = h("li", { class: ["tile", "fresh", t.unread && "unread", ...use.marks(t)].filter(Boolean).join(" "), "data-id": t.id, onclick: () => use.open(t) },
@@ -72,7 +82,7 @@ export function drawHome(threads, more, use) {
     h("li", { class: "starts" },
       unread ? h("button", { type: "button", class: "primary", onclick: use.workNew }, "Go through the new ones") : null,
       use.counts.total ? h("button", { type: "button", class: unread ? null : "primary", onclick: use.workInbox }, `Work through the whole inbox · ${use.counts.total}`) : null),
-    ...arrived.slice(0, allNew ? undefined : NEW_SHOWN).map((t) => t.place === "reply" ? tile(t, use, sized(arrived)) : plainTile(t, use)),
+    ...arrived.slice(0, allNew ? undefined : NEW_SHOWN).map((t) => newTile(t, use, sized(arrived))),
     arrived.length > NEW_SHOWN ? h("li", { class: "end" }, h("button", { type: "button", onclick: () => { allNew = !allNew; use.redraw(); } }, allNew ? "Show fewer" : `Show ${arrived.length - NEW_SHOWN} more`)) : null,
     ...(reply.length ? [heading(people === 1 ? "Reply to 1 person" : `Reply to ${people} people`)] : []),
     ...reply.map((t) => tile(t, use, sized(reply))),
