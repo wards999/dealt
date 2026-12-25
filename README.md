@@ -29,6 +29,8 @@ without addresses or mail text. **Inbox** still shows everything unsorted.
 
 **Move to…** (`v`) puts a label on and takes the mail out of the inbox, and out of the
 label you are looking at. **Label…** (`l`) only changes the labels.
+You can also drag mail from the list onto a label, **Inbox** or **Trash** in the
+sidebar. Tick several first to drag them together.
 
 The app looks for new mail every 30 seconds and when you come back to it. New mail
 shows at the top of the window in any view, and the taskbar button gets a dot and

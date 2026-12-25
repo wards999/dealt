@@ -418,6 +418,12 @@ body:has(#app[hidden]) #toasts { width: min(460px, 90vw); }
   #app.reading #list-pane { display: none; }
 }
 
+/* Mail being dragged, and where it can go. */
+.carried { position: fixed; top: 0; left: -999px; max-width: 280px; padding: 10px 18px; border-radius: 99px; background: var(--ink); color: #fff; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dragging #sidebar li:not(.takes) { opacity: .35; }
+.dragging #sidebar .takes > button:first-child { box-shadow: inset 0 0 0 1.5px var(--line); }
+.dragging #sidebar .over > button:first-child { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+
 /* ---------- Motion ---------- */
 
 @keyframes rise { from { opacity: 0; transform: translateY(28px) scale(.97); } }

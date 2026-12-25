@@ -3,6 +3,7 @@ import { compose, editDraft, flushDrafts, leaveDock, setUpCompose, setComposeAcc
 import { viewPhotos } from "./viewer.js";
 import { drawHome, PLACES, unfold } from "./home.js";
 import { openPalette } from "./palette.js";
+import { markPlaces, setUpDragging } from "./drag.js";
 import { dropWork, labelNow, moveNow, setUpWork, startWork, workChanged, workKey, working } from "./work.js";
 import { setUpLayout } from "./layout.js";
 
@@ -187,9 +188,10 @@ function drawLabels() {
       onclick: () => go(to) }, dot(l), h("span", {}, l.short));
     el.style.paddingLeft = `${10 + 14 * l.depth}px`;
     const name = `Color of ${l.name}`;
-    return h("li", { oncontextmenu: (e) => { e.preventDefault(); chooseColor(l); } }, el,
+    return h("li", { "data-to": to, oncontextmenu: (e) => { e.preventDefault(); chooseColor(l); } }, el,
       h("button", { type: "button", class: "recolor", title: "Change color", "aria-label": name, onclick: () => chooseColor(l) }, icon("color")));
   }));
+  markPlaces();
 }
 
 // A choice from the list Gmail allows: light, medium and dark of each.
@@ -250,7 +252,7 @@ function drawViews(unread) {
   if (unread !== undefined) drawViews.unread = unread;
   const count = drawViews.unread;
   $("views").replaceChildren(...Object.entries(VIEWS).map(([id, name]) =>
-    h("li", {}, h("button", { type: "button", "aria-current": !search && id === view ? "page" : null, onclick: () => go(id) },
+    h("li", { "data-to": id }, h("button", { type: "button", "aria-current": !search && id === view ? "page" : null, onclick: () => go(id) },
       h("span", {}, name), id === "inbox" && count ? h("span", { class: "count" }, String(count)) : null, icon(id)))));
   document.title = `${count ? `(${count}) ` : ""}${search ? "Search" : viewName()} · Gmail App`;
   drawLabels();
@@ -305,6 +307,7 @@ function drawList(note) {
     reply: answer, archive: (ids) => act("archive", ids), inbox: () => go("inbox"), work: workFrom, workInbox, workNew, counts,
     fresh: (t) => t.in_inbox && fresh.get(t.id) === t.last_message_id,
   })));
+  for (const el of $("threads").querySelectorAll("[data-id]")) el.draggable = true;
   $("more").hidden = !next;
   $("list-note").textContent = note ?? (threads.length || next || atHome() ? "" : search ? "Nothing found" : "Nothing here");
   const n = checked.size;
@@ -690,6 +693,18 @@ function chooseMove(ids = targets()) {
 function moveTo(chosen, to, quiet = false) {
   const here = search ? null : labelId();
   return setLabels(chosen, [to.id], ["INBOX", ...(here ? [here] : [])], quiet, `Moved to ${to.name}`);
+}
+
+/** What dropping conversations on a place in the sidebar does, or null if nothing. */
+function dropOn(to, ids) {
+  const list = ids.map(row).filter(Boolean);
+  const some = (which, run) => { const fit = list.filter(which); return fit.length ? () => run(fit) : null; };
+  const doing = (action) => (fit) => act(action, fit.map((t) => t.id));
+  if (to === "trash") return inTrash() ? null : some(() => true, doing("trash"));
+  if (to === "inbox") return some((t) => !t.in_inbox && !t.only_draft, doing(inTrash() ? "untrash" : "move_to_inbox"));
+  const l = to?.startsWith("label:") && labelOf(to.slice(6));
+  if (!l || !canMove() || to === view && !search) return null;
+  return some((t) => !t.only_draft && (t.in_inbox || !t.labels.includes(l.id)), (fit) => moveTo(fit, l));
 }
 
 /** Opens the label list for the conversations an action would apply to. */
@@ -1232,6 +1247,12 @@ setUpCompose({
   afterSend: () => refresh(true, true), afterSave: () => { if (view === "drafts" && !search) refresh(true); },
 });
 setUpLayout();
+setUpDragging({
+  dropOn,
+  // A ticked conversation brings the other ticked ones along.
+  idsFor: (id) => checked.has(id) ? [...checked] : [id],
+  nameOf: (ids) => ids.length > 1 ? `${ids.length} conversations` : row(ids[0])?.subject || "(no subject)",
+});
 setUpWork({
   threads: () => threads, row, labels: () => labels, dot, person: personOf, reply, inSpam: () => view === "spam" && !search,
   hasMore: () => !!next, loadMore: () => load(true),
