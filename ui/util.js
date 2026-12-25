@@ -23,6 +23,7 @@ const ICONS = {
   inbox: "M2 9l2-6h8l2 6v4H2zM2 9h3.5l1 2h3l1-2H14",
   read: "M2 6.5L8 2.5l6 4V13H2zM2 6.5l6 4 6-4",
   unread: "M2 3.5h12v9H2zM2 4l6 5 6-5",
+  letter: "M2 3h12L8 7.8zM1.3 4.4L8 9.8l6.7-5.4V13H1.3z", // solid
   home: "M2.5 7.5L8 2.5l5.5 5v6h-4v-4h-3v4h-4z",
   starred: "M8 2l1.8 3.9 4.2.5-3.1 2.9.8 4.2L8 11.4l-3.7 2.1.8-4.2L2 6.4l4.2-.5z",
   sent: "M14 2L7 9M14 2L9.5 14 7 9 2 6.5z",
@@ -67,6 +68,9 @@ const ICONS = {
   label: "M2 3h7l5 5-5 5H2zM5 8h.01",
   color: "M8 2C5.5 5.2 4 7.4 4 9.7a4 4 0 0 0 8 0C12 7.4 10.5 5.2 8 2zM6.3 10a1.8 1.8 0 0 0 1.7 1.8",
 };
+
+/** The closed envelope before the name on unread mail. */
+export const unreadMark = (t) => t.unread ? h("span", { class: "new-mark", role: "img", "aria-label": "Unread", title: "Unread" }, icon("letter")) : null;
 
 export function icon(name) {
   const make = (tag, props) => {

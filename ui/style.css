@@ -149,7 +149,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: roun
 .row .snippet { color: var(--quiet); font-size: 13px; }
 .row .date { color: var(--quiet); font-size: 12px; padding-left: 8px; font-variant-numeric: tabular-nums; }
 .row.unread :is(.who, .subject, .date) { font-weight: 700; color: var(--text); }
-.row.unread .who::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 7px; vertical-align: middle; }
+.new-mark svg { width: 17px; height: 17px; margin-right: 6px; vertical-align: -4px; fill: var(--accent); stroke: none; }
 /* Out of sight, not gone: the Tab key could not get to them otherwise. */
 .quick { display: flex; opacity: 0; pointer-events: none; position: absolute; top: 5px; right: 8px; gap: 1px; padding: 3px; background: var(--panel); border-radius: 99px; box-shadow: 0 0 0 1px var(--line), 0 6px 18px #0003; }
 .row:hover .quick, .row:has(:focus-visible) .quick, .tile:hover .quick, .tile:has(:focus-visible) .quick { opacity: 1; pointer-events: auto; animation: pop .2s var(--spring); }
@@ -208,15 +208,15 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: roun
 .starts button { padding: 13px 22px; font-size: 15px; font-weight: 600; }
 .home .end button:not(.link) { padding: 10px 20px; }
 .tile.unread .who { font-weight: 750; }
-.tile.unread .who::before { content: ""; display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: var(--accent); margin-right: 8px; vertical-align: -.5px; }
-.tile.unread.reply .who::before { background: currentColor; }
+.tile .new-mark svg { width: 22px; height: 22px; margin-right: 7px; vertical-align: -6px; }
+.tile.reply .new-mark svg { fill: currentColor; }
 /* Read, but still in its place among the new mail. */
 .tile.seen { background: color-mix(in srgb, var(--panel) 35%, transparent); color: var(--quiet); box-shadow: inset 0 0 0 1px var(--line); min-height: 0; }
 .tile.seen.reply { background: color-mix(in srgb, var(--c) 16%, var(--panel)); }
 .tile.seen :is(.who, .ask) { font-weight: 500; }
 .tile.seen > .top .avatar { opacity: .55; }
 .seen-mark { flex: none; font-size: 13px; font-weight: 600; }
-.seen-mark svg { width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px; }
+.seen-mark svg { width: 16px; height: 16px; margin-right: 5px; vertical-align: -3px; }
 .tile.open { box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--c); }
 .tile.cursor { box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--text); }
 .tile.checked { box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--text); opacity: .75; }

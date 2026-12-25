@@ -1,5 +1,5 @@
 // The home screen: mail grouped by what it needs from the user.
-import { h, icon, shortDate, avatar, colorOf } from "./util.js";
+import { h, icon, unreadMark, shortDate, avatar, colorOf } from "./util.js";
 
 export const PLACES = {
   person: ["From people", "person"], bill: ["Bills and receipts", "bill"], news: ["Newsletters and lists", "news"], update: ["Updates and alerts", "bell"],
@@ -21,7 +21,7 @@ const about = (t) => t.place === "waiting" ? t.recipients.join(", ") : t.sender?
 function tile(t, use, size) {
   const waiting = t.place === "waiting";
   const el = h("li", { class: ["tile", t.place, size, t.unread && "unread", ...use.marks(t)].filter(Boolean).join(" "), "data-id": t.id, onclick: () => use.open(t) },
-    h("div", { class: "top" }, avatar(about(t), t.person ?? about(t)), h("span", { class: "who" }, about(t)),
+    h("div", { class: "top" }, avatar(about(t), t.person ?? about(t)), h("span", { class: "who" }, unreadMark(t), about(t)),
       h("span", { class: "date" }, waiting ? since(t.date_ms) : shortDate(t.date_ms))),
     h("div", { class: "ask" }, t.ask ?? t.snippet),
     h("div", { class: "foot" }, h("span", { class: "subject" }, t.subject || "(no subject)"), use.tags(t),
@@ -36,7 +36,7 @@ function newTile(t, use, size) {
   const el = t.place === "reply" ? tile(t, use, size) : plainTile(t, use);
   if (!t.unread) {
     el.classList.add("seen");
-    el.querySelector(".date").before(h("span", { class: "seen-mark" }, icon("check"), "Read"));
+    el.querySelector(".date").before(h("span", { class: "seen-mark" }, icon("read"), "Read"));
   }
   return el;
 }
@@ -44,7 +44,7 @@ function newTile(t, use, size) {
 /** New mail that asks for nothing. */
 function plainTile(t, use) {
   const el = h("li", { class: ["tile", "fresh", t.unread && "unread", ...use.marks(t)].filter(Boolean).join(" "), "data-id": t.id, onclick: () => use.open(t) },
-    h("div", { class: "top" }, avatar(about(t), t.person ?? about(t)), h("span", { class: "who" }, about(t)), h("span", { class: "date" }, shortDate(t.date_ms))),
+    h("div", { class: "top" }, avatar(about(t), t.person ?? about(t)), h("span", { class: "who" }, unreadMark(t), about(t)), h("span", { class: "date" }, shortDate(t.date_ms))),
     h("div", { class: "ask" }, t.subject || "(no subject)"),
     h("div", { class: "foot" }, h("span", { class: "subject" }, t.snippet), use.tags(t)), use.quick(t));
   el.style.setProperty("--c", colorOf(t.person ?? about(t)));

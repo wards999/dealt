@@ -1,4 +1,4 @@
-import { $, h, invoke as call, toast, errorText, shortDate, fullDate, fileSize, mailFrame, icon, avatar, colorOf } from "./util.js";
+import { $, h, invoke as call, toast, errorText, shortDate, fullDate, fileSize, mailFrame, icon, unreadMark, avatar, colorOf } from "./util.js";
 import { compose, editDraft, flushDrafts, leaveDock, setUpCompose, setComposeAccounts } from "./compose.js";
 import { viewPhotos } from "./viewer.js";
 import { drawHome, PLACES, unfold } from "./home.js";
@@ -441,7 +441,7 @@ function drawRow(t) {
     avatar(personOf(t).name, personOf(t).key), box,
     h("button", { type: "button", class: t.starred ? "star on" : "star", "aria-label": t.starred ? "Remove star" : "Star",
       onclick: (e) => { e.stopPropagation(); act(t.starred ? "unstar" : "star", [t.id]); } }, t.starred ? "★" : "☆"),
-    h("span", { class: "who" }, t.only_draft ? null : who(t), t.labels.includes("DRAFT") ? h("span", { class: "draft" }, t.only_draft ? "Draft" : " · Draft") : null),
+    h("span", { class: "who" }, unreadMark(t), t.only_draft ? null : who(t), t.labels.includes("DRAFT") ? h("span", { class: "draft" }, t.only_draft ? "Draft" : " · Draft") : null),
     h("span", { class: "date" }, shortDate(t.date_ms)),
     h("span", { class: "subject" }, t.subject || "(no subject)"),
     h("span", { class: "snippet" }, t.snippet),
