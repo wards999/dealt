@@ -32,9 +32,9 @@ label you are looking at. **Label…** (`l`) only changes the labels.
 You can also drag mail from the list onto a label, **Inbox** or **Trash** in the
 sidebar. Tick several first to drag them together.
 
-## Calendar
+## Week
 
-**Calendar** shows the last 7 days side by side with the mail of each: strong colors
+**Week** shows the last 7 days side by side with the mail of each: strong colors
 are unread, pale ones read. Click a mail to open it, or a day to see everything from
 that day. **All mail** leaves out what you sent; **Inbox** shows only what is still
 there. `←` and `→` go 7 days back and forth, `t` goes to today. A conversation is on

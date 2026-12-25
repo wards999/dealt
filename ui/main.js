@@ -8,7 +8,7 @@ import { markPlaces, setUpDragging } from "./drag.js";
 import { dropWork, labelNow, moveNow, setUpWork, startWork, workChanged, workKey, working } from "./work.js";
 import { setUpLayout } from "./layout.js";
 
-const VIEWS = { home: "Home", calendar: "Calendar", inbox: "Inbox", starred: "Starred", sent: "Sent", drafts: "Drafts", all: "All mail", spam: "Spam", trash: "Trash" };
+const VIEWS = { home: "Home", calendar: "Week", inbox: "Inbox", starred: "Starred", sent: "Sent", drafts: "Drafts", all: "All mail", spam: "Spam", trash: "Trash" };
 const REFRESH_SECONDS = 30;
 
 // Every open mailbox, and what is known of it. Conversations and messages carry the
@@ -403,7 +403,7 @@ function drawList(note) {
   for (const t of threads) if (atHome() && t.unread && t.in_inbox) fresh.set(t.id, t.last_message_id);
   const pile = atHome() || atCalendar() || view === "drafts" && !search ? [] : threads.filter((t) => !t.only_draft);
   $("list-head").replaceChildren(...(pile.length ? [h("h2", {}, title()), button("Work through", workHere, "w")] : []));
-  if (dayShown) $("list-head").prepend(h("button", { type: "button", class: "back", title: "Back to the calendar (Esc)", "aria-label": "Back to the calendar", onclick: leaveDay }, icon("previous")));
+  if (dayShown) $("list-head").prepend(h("button", { type: "button", class: "back", title: "Back to the week (Esc)", "aria-label": "Back to the week", onclick: leaveDay }, icon("previous")));
   $("threads").replaceChildren(...(atCalendar() ? drawCalendar({ row, marks, person: personOf, open: openThread, day: showDay, reload: () => { if (calendar.box !== null) select(calendar.box); return go("calendar"); },
     services: accounts.length > 1 ? accounts.map((a) => a.service) : [], service: (t) => shown().length > 1 ? serviceOf(t) : null })
     : !atHome() ? threads.map(drawRow) : note && !threads.length ? [] : drawHome(threads, homeMore, {
@@ -1290,7 +1290,7 @@ async function saveFile(m, a, from = {}) {
 
 const HELP = [["Ctrl+K", "Do anything"], ["w", "Work through this list"], ["1 to 9, ← / →", "While doing that: label, previous / next mail"], ["j / k", "Next / previous"], ["o or Enter", "Open"], ["u or Esc", "Back to list"], ["x", "Select"], ["d", "No reply needed"],
   ["e", "Archive"], ["#", "Trash"], ["s", "Star"], ["l", "Label"], ["v", "Move to a label"], ["z", "Undo"], ["Shift+I / Shift+U", "Mark read / unread"], ["c", "Compose"],
-  ["r / a / f", "Reply / all / forward"], ["Ctrl+Enter", "Send"], ["/", "Search"], ["g then h, c, i, s, t, d, a", "Home, calendar, inbox, starred, sent, drafts, all"], ["← / →, t", "In the calendar: other days, today"],
+  ["r / a / f", "Reply / all / forward"], ["Ctrl+Enter", "Send"], ["/", "Search"], ["g then h, w, i, s, t, d, a", "Home, week, inbox, starred, sent, drafts, all"], ["← / →, t", "In the week: other days, today"],
   ["Ctrl+R", "Refresh"], ["?", "This list"]];
 
 function showHelp() {
@@ -1359,7 +1359,7 @@ function keys(e) {
   const last = newest();
   const reading = $("app").classList.contains("reading");
   const at = targets().map(row).filter(Boolean);
-  const jump = Date.now() - afterG < 1200 && { h: "home", c: "calendar", i: "inbox", s: "starred", t: "sent", d: "drafts", a: "all" }[e.key];
+  const jump = Date.now() - afterG < 1200 && { h: "home", w: "calendar", c: "calendar", i: "inbox", s: "starred", t: "sent", d: "drafts", a: "all" }[e.key];
   afterG = 0;
   const run = jump ? () => { closeThread(); go(jump); } : {
     j: () => move(1), k: () => move(-1), ArrowDown: !reading && (() => move(1)), ArrowUp: !reading && (() => move(-1)),
