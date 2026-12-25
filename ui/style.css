@@ -511,13 +511,32 @@ button.colored { display: flex; align-items: center; gap: 8px; padding: 4px 14px
 .theme-picture i { height: 9px; border-radius: 9px; background: var(--panel); }
 .theme-picture i:first-child { width: 45%; background: var(--accent); }
 .theme-picture i:last-child { width: 75%; background: var(--active); }
-.accounts li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 14px; margin-bottom: 8px; border-radius: 20px; background: var(--hover); }
-.accounts li p { margin: 0 !important; width: 100%; font-size: 14px !important; }
+.accounts > ul > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 14px; margin-bottom: 8px; border-radius: 20px; background: var(--hover); }
+.accounts > ul > li p { margin: 0 !important; width: 100%; font-size: 14px !important; }
 .accounts .who { flex: 1; min-width: 180px; display: flex; flex-direction: column; overflow-wrap: anywhere; line-height: 1.35; }
 .accounts .who span { margin: 0; font-size: 13px; }
 .accounts .options button { padding: 5px 13px; }
 .accounts > .options button, .accounts .steps button { padding: 8px 16px; }
 .accounts .options button[aria-expanded=true] { background: var(--active); }
+.guide { list-style: none; margin: 0; padding: 0; counter-reset: step; }
+.guide > li { position: relative; padding: 0 0 8px 40px; counter-increment: step; }
+.guide > li::before { content: counter(step); position: absolute; left: 0; top: 2px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-content: center; font-weight: 650; font-size: 13px; background: var(--active); }
+.guide > li:not(:last-child)::after { content: ""; position: absolute; left: 13px; top: 34px; bottom: 2px; width: 2px; background: var(--line); }
+.guide > li[aria-current]::before { background: var(--accent); color: var(--on-accent); }
+.guide > .past::before { content: "✓"; background: #5fe08a; color: var(--ink); }
+#settings .guide .name { padding: 4px 0; border: 0; border-radius: 6px; background: none; text-align: left; font-weight: 600; color: var(--quiet); }
+#settings .guide [aria-current] .name { font-size: 17px; font-weight: 650; color: var(--text); }
+.what :is(ol, ul) { margin: 0 0 12px; padding-left: 20px; list-style: disc; }
+.what ol { list-style: decimal; }
+.what { padding-top: 6px; }
+.what .options { margin: 4px 0 6px; }
+.what li { margin-bottom: 7px; }
+.what details { margin-top: 12px; }
+.what summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; }
+#settings .what .link { padding: 0; }
+.copyable { display: inline-flex; align-items: center; gap: 6px; padding: 2px 3px 2px 10px; border-radius: 99px; background: var(--hover); vertical-align: middle; }
+.copyable code { user-select: all; }
+#settings .copyable button { padding: 2px 10px; font-size: 13px; }
 #settings .steps { margin-top: 10px; padding: 14px 16px; border-radius: 20px; box-shadow: inset 0 0 0 1px var(--line); }
 #settings .accounts .steps p { margin: 0 0 10px; font-size: 14px; }
 #settings .accounts > p { margin: 0 0 10px; font-size: 14px; }

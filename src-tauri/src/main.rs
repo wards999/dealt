@@ -37,6 +37,7 @@ fn main() {
             commands::reopen,
             commands::open_first,
             commands::check_outlook,
+            commands::open_page,
             commands::list,
             commands::peek,
             commands::home,

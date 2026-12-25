@@ -1,13 +1,13 @@
 // The Accounts part of Settings: which mailboxes there are, and adding, leaving
 // and ordering them.
-import { $, h, invoke, avatar, errorText } from "./util.js";
+import { outlookGuide, guideWorked } from "./outlook-guide.js";
+import { h, invoke, avatar, errorText } from "./util.js";
 
 let use = {}; // from main.js: added, signedOut, mayLeave
 let place = null; // where it is drawn
 let status = null;
 let adding = null; // "Gmail" or "Outlook" while its steps are shown
 let leaving = null; // the address "Sign out" was pressed for
-let typed = null; // the application ID, while it is not known to work
 let waiting = false; // for the browser
 let note = null; // { text, bad }
 
@@ -60,7 +60,7 @@ const signOut = (email) => run(async () => {
 
 const checkOutlook = (id) => browser(async () => {
   const folders = await invoke("check_outlook", { id });
-  note = { text: `It works. Your folders: ${folders.join(", ")}. The ID is kept for when the app can read Outlook.` };
+  guideWorked(folders);
 });
 
 function card(a) {
@@ -95,24 +95,30 @@ function gmailSteps() {
   ];
 }
 
-function outlookSteps() {
-  const id = h("input", { type: "text", value: typed ?? status.outlook_id ?? "", oninput: () => { typed = id.value; }, placeholder: "Application ID", "aria-label": "Application ID", autocomplete: "off", spellcheck: "false" });
-  return [
-    h("p", {}, "The app cannot show a real Outlook mailbox yet. What it needs first is an application ID from Microsoft; OUTLOOK.md lists the steps. With the ID you can check here that signing in works."),
-    h("form", { class: "options", onsubmit: (e) => { e.preventDefault(); typed = id.value; checkOutlook(typed); } }, id, h("button", { class: "primary" }, "Check it")),
-  ];
+let restarted = false; // the saved ID is not to be used any more
+const outlookSteps = () => outlookGuide({
+  saved: restarted ? null : status.outlook_id, waiting, failed: note?.bad, redraw: () => { note = null; draw(); focusStep(); }, check: checkOutlook,
+  cancel: () => invoke("cancel_sign_in"), problem: (e) => { note = { text: errorText(e), bad: true }; draw(); },
+  restart: () => { restarted = true; note = null; draw(); focusStep(); },
+});
+
+/** The step may be out of sight, and the button pressed is gone. */
+function focusStep() {
+  place.querySelector(".guide [aria-current]")?.scrollIntoView({ block: "nearest" });
+  const now = place.querySelector(".what");
+  (now?.querySelector("input") ?? now?.querySelector("button"))?.focus({ preventScroll: true });
 }
 
 function draw() {
   if (!place) return;
   const mailboxes = status ? [...status.accounts, ...status.closed] : [];
-  const add = (service) => button(`Add ${service}`, () => { adding = adding === service ? null : service; note = null; draw(); }, { "aria-expanded": String(adding === service) });
+  const add = (service) => button(`Add ${service}`, () => { adding = adding === service ? null : service; note = null; draw(); }, { disabled: waiting ? "" : null, "aria-expanded": String(adding === service) });
   place.replaceChildren(...[
     h("h3", {}, "Accounts"),
     h("ul", {}, ...mailboxes.map(card)),
     note && h("p", { class: note.bad ? "error" : "said", role: note.bad ? "alert" : "status" }, note.text),
-    waiting ? h("div", { class: "steps" }, h("p", { role: "status" }, "Finish signing in in your browser, then come back here."), button("Cancel", () => invoke("cancel_sign_in")))
+    waiting && adding !== "Outlook" ? h("div", { class: "steps" }, h("p", { role: "status" }, "Finish signing in in your browser, then come back here."), button("Cancel", () => invoke("cancel_sign_in")))
       : status && h("div", { class: "options" }, add("Gmail"), add("Outlook")),
-    !waiting && adding && h("div", { class: "steps" }, ...(adding === "Gmail" ? gmailSteps() : outlookSteps())),
+    (!waiting || adding === "Outlook") && adding && h("div", { class: "steps" }, ...(adding === "Gmail" ? gmailSteps() : outlookSteps())),
   ].filter(Boolean));
 }

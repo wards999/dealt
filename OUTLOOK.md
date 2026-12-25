@@ -1,5 +1,7 @@
 # Connecting Outlook
 
+The app leads you through these steps too: **Settings**, **Add Outlook**.
+
 For a personal account (outlook.com, hotmail.com, live.com). So far there is only a
 check that the sign-in works; the app shows Outlook only in its sample mailboxes.
 
@@ -42,8 +44,7 @@ Do not create a client secret. A desktop app does not use one.
 
 ## 4. Check it
 
-In the app: **Settings**, **Add Outlook**, paste the ID and press **Check it**. Or in a
-terminal:
+In the app: the last step of **Settings**, **Add Outlook**. Or in a terminal:
 
 ```
 build-windows run -p mailcore --example outlook_check -- <application ID>

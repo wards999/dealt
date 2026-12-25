@@ -286,6 +286,17 @@ pub async fn sign_out(app: Shared<'_>, email: Option<String>) -> Result<Option<S
     Ok(warning)
 }
 
+/// Opens one of the pages the setup guide speaks of. Only these, by name.
+#[tauri::command]
+pub fn open_page(page: String) -> Result<()> {
+    let url = match page.as_str() {
+        "azure" => "https://azure.microsoft.com/free",
+        "entra" => "https://entra.microsoft.com",
+        _ => return Err(Error::invalid("There is no such page")),
+    };
+    open::that_detached(url).map_err(|e| Error::invalid(format!("Could not open the browser. The address is {url} ({e})")))
+}
+
 /// Signs in to Outlook in the browser and lists the folders, to see whether the
 /// application ID works. Keeps the ID if it does, and nothing else.
 #[tauri::command]
