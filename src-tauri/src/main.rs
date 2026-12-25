@@ -35,6 +35,7 @@ fn main() {
             commands::cancel_sign_in,
             commands::sign_out,
             commands::list,
+            commands::peek,
             commands::home,
             commands::sort_thread,
             commands::sort_sender,

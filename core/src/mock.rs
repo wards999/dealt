@@ -398,6 +398,10 @@ fn matches_query(m: &Value, query: &str) -> bool {
             ("label", v) => LABELS
                 .iter()
                 .any(|(id, name, _)| name.to_lowercase().replace([' ', '/'], "-") == v.replace([' ', '/'], "-") && has_label(m, id)),
+            ("after" | "before", v) => {
+                let date = m["internalDate"].as_str().and_then(|d| d.parse::<i64>().ok()).unwrap_or(0) / 1000;
+                v.parse().is_ok_and(|t: i64| if op == "after" { date > t } else { date < t })
+            }
             ("in", "anywhere") => true,
             ("in", "drafts") => has_label(m, "DRAFT"),
             ("in", label) => has_label(m, &label.to_uppercase()),

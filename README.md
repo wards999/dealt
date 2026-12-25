@@ -32,6 +32,17 @@ label you are looking at. **Label…** (`l`) only changes the labels.
 You can also drag mail from the list onto a label, **Inbox** or **Trash** in the
 sidebar. Tick several first to drag them together.
 
+## Calendar
+
+**Calendar** shows the last 7 days side by side with the mail of each: strong colors
+are unread, pale ones read. Click a mail to open it, or a day to see everything from
+that day. **All mail** leaves out what you sent; **Inbox** shows only what is still
+there. `←` and `→` go 7 days back and forth, `t` goes to today. A conversation is on
+every day it got mail. Only the first eight of a day are shown, because Gmail limits
+how much an app may read per minute.
+
+## New mail
+
 The app looks for new mail every 30 seconds and when you come back to it. New mail
 shows at the top of the window in any view, and the taskbar button gets a dot and
 flashes. It sends no system notifications, because Windows would store their text.

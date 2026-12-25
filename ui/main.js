@@ -3,11 +3,12 @@ import { compose, editDraft, flushDrafts, leaveDock, setUpCompose, setComposeAcc
 import { viewPhotos } from "./viewer.js";
 import { drawHome, PLACES, unfold } from "./home.js";
 import { openPalette } from "./palette.js";
+import { calendar, dayName, drawCalendar, loadDays, onSomeDay, searchFor, showToday, turnWeek } from "./calendar.js";
 import { markPlaces, setUpDragging } from "./drag.js";
 import { dropWork, labelNow, moveNow, setUpWork, startWork, workChanged, workKey, working } from "./work.js";
 import { setUpLayout } from "./layout.js";
 
-const VIEWS = { home: "Home", inbox: "Inbox", starred: "Starred", sent: "Sent", drafts: "Drafts", all: "All mail", spam: "Spam", trash: "Trash" };
+const VIEWS = { home: "Home", calendar: "Calendar", inbox: "Inbox", starred: "Starred", sent: "Sent", drafts: "Drafts", all: "All mail", spam: "Spam", trash: "Trash" };
 const REFRESH_SECONDS = 30;
 
 let account = null;
@@ -16,6 +17,7 @@ let homeMore = false;
 let labels = null; // null until Gmail has answered
 let labelRun = 0;
 let search = "";
+let dayShown = null; // the name of the day `search` stands for, if it does
 let threads = [];
 let next = null;
 let pages = 0;
@@ -99,10 +101,14 @@ const inTrash = () => search ? /in:(trash|anywhere)/i.test(search) : view === "t
 
 const labelId = () => view.startsWith("label:") ? view.slice(6) : null;
 const labelOf = (id) => labels?.find((l) => l.id === id);
+const title = () => dayShown ?? (search ? "Search" : viewName());
 const viewName = () => VIEWS[view] ?? labelOf(labelId())?.name ?? "Label";
 /** The current view as the core knows it. */
-const listView = () => labelId() ? { label: labelId() } : view === "home" ? "inbox" : view;
+const listView = () => labelId() ? { label: labelId() } : view === "home" ? "inbox" : view === "calendar" ? "all" : view;
 const atHome = () => view === "home" && !search;
+const atCalendar = () => view === "calendar" && !search;
+/** Archived mail does not belong here any more. */
+const onlyInbox = () => !search && (view === "inbox" || view === "home" || view === "calendar" && calendar.scope === "inbox");
 
 async function fetchPage(page = null) {
   if (!atHome()) return invoke("list", { view: listView(), search, page });
@@ -254,7 +260,7 @@ function drawViews(unread) {
   $("views").replaceChildren(...Object.entries(VIEWS).map(([id, name]) =>
     h("li", { "data-to": id }, h("button", { type: "button", "aria-current": !search && id === view ? "page" : null, onclick: () => go(id) },
       h("span", {}, name), id === "inbox" && count ? h("span", { class: "count" }, String(count)) : null, icon(id)))));
-  document.title = `${count ? `(${count}) ` : ""}${search ? "Search" : viewName()} · Gmail App`;
+  document.title = `${count ? `(${count}) ` : ""}${title()} · Gmail App`;
   drawLabels();
 }
 
@@ -297,19 +303,22 @@ function drawRow(t) {
 function drawList(note) {
   // Until the first answer there is nothing to say about home.
   $("threads").classList.toggle("home", atHome());
+  $("threads").classList.toggle("calendar", atCalendar());
   $("threads").classList.remove("enter");
-  $("app").classList.toggle("at-home", atHome());
+  $("app").classList.toggle("at-home", atHome() || atCalendar());
   for (const t of threads) if (atHome() && t.unread && t.in_inbox) fresh.set(t.id, t.last_message_id);
-  const pile = atHome() || view === "drafts" && !search ? [] : threads.filter((t) => !t.only_draft);
-  $("list-head").replaceChildren(...(pile.length ? [h("h2", {}, search ? "Search" : viewName()), button("Work through", workHere, "w")] : []));
-  $("threads").replaceChildren(...(!atHome() ? threads.map(drawRow) : note && !threads.length ? [] : drawHome(threads, homeMore, {
+  const pile = atHome() || atCalendar() || view === "drafts" && !search ? [] : threads.filter((t) => !t.only_draft);
+  $("list-head").replaceChildren(...(pile.length ? [h("h2", {}, title()), button("Work through", workHere, "w")] : []));
+  if (dayShown) $("list-head").prepend(h("button", { type: "button", class: "back", title: "Back to the calendar (Esc)", "aria-label": "Back to the calendar", onclick: leaveDay }, icon("previous")));
+  $("threads").replaceChildren(...(atCalendar() ? drawCalendar({ row, marks, person: personOf, open: openThread, day: showDay, reload: () => go("calendar") })
+    : !atHome() ? threads.map(drawRow) : note && !threads.length ? [] : drawHome(threads, homeMore, {
     marks, open: openThread, tags: rowTags, quick: quickActions, row: drawRow, redraw: () => drawList(),
     reply: answer, archive: (ids) => act("archive", ids), inbox: () => go("inbox"), work: workFrom, workInbox, workNew, counts,
     fresh: (t) => t.in_inbox && fresh.get(t.id) === t.last_message_id,
   })));
   for (const el of $("threads").querySelectorAll("[data-id]")) el.draggable = true;
   $("more").hidden = !next;
-  $("list-note").textContent = note ?? (threads.length || next || atHome() ? "" : search ? "Nothing found" : "Nothing here");
+  $("list-note").textContent = atCalendar() ? calendar.note : note ?? (threads.length || next || atHome() ? "" : search ? "Nothing found" : "Nothing here");
   const n = checked.size;
   $("bulk").hidden = !n;
   if (n) $("bulk").replaceChildren(h("span", {}, `${n} selected`), ...actionButtons(), button("Clear", () => { checked.clear(); drawList(); }));
@@ -350,12 +359,16 @@ function dropRows(ids) {
   cursor = now === -1 ? Math.min(cursor, threads.length - 1) : now;
 }
 
-function go(to, text = "") {
+function go(to, text = "", day = null) {
   dropWork();
   fresh.clear();
+  if (to === "calendar" && view !== "calendar") showToday();
+  dayShown = day;
+  calendar.days.clear();
+  calendar.note = "";
   view = to;
   search = text;
-  $("search").value = text;
+  $("search").value = day ? "" : text;
   cursor = -1;
   checked.clear();
   threads = [];
@@ -365,7 +378,36 @@ function go(to, text = "") {
   return load();
 }
 
+/** Everything of one day, as a list. */
+const showDay = (d) => { closeThread(); go("calendar", searchFor(d), dayName.format(d)); };
+const leaveDay = () => { closeThread(); go("calendar"); };
+
+async function loadCalendar({ quiet = false, today = false } = {}) {
+  const run = ++listRun;
+  let drawing;
+  const alive = () => run === listRun;
+  try {
+    await loadDays({
+      alive, peek: (text, show) => invoke("peek", { search: text, show }),
+      got: (list) => {
+        const at = threads[cursor]?.id;
+        const came = new Map(list.map((t) => [t.id, t]));
+        threads = [...threads.filter((t) => !came.has(t.id) && (onSomeDay(t.id) || t.id === open?.thread.id)), ...list];
+        cursor = threads.findIndex((t) => t.id === at);
+        drawing ??= setTimeout(() => { drawing = null; if (alive()) drawList(); }, 40);
+      },
+    }, today);
+    if (alive()) countUnread();
+  } catch (e) {
+    if (!alive()) return;
+    calendar.note = threads.length ? "" : errorText(e);
+    drawList();
+    if (!quiet && threads.length || e.kind === "signed_out") failed(e);
+  }
+}
+
 async function load(more = false) {
+  if (atCalendar()) return loadCalendar();
   const run = ++listRun;
   $("more").disabled = true;
   try {
@@ -444,6 +486,8 @@ function showArrived(came) {
 
 async function check() {
   await watch();
+  // Reading all the days again and again would use up what Gmail allows.
+  if (atCalendar()) return calendar.loading ? undefined : loadCalendar({ quiet: true, today: true });
   refresh(true);
 }
 
@@ -460,14 +504,14 @@ function workFrom(name, list) {
 
 /** Everything in the current list, also what is not loaded yet. */
 function workHere() {
-  if (atHome()) return workInbox();
+  if (atHome() || atCalendar()) return workInbox();
   const ids = threads.filter((t) => !t.only_draft).map((t) => t.id);
   if (!ids.length || view === "drafts" && !search) return;
-  const [to, text] = [view, search];
+  const [to, text, day] = [view, search, dayShown];
   checked.clear();
   closeThread();
   const inbox = view === "inbox" && !search;
-  startWork({ name: search ? "Search" : viewName(), ids, paged: true, total: inbox ? counts.total : null, takes: () => true, leave: () => { closeThread(); go(to, text); } });
+  startWork({ name: title(), ids, paged: true, total: inbox ? counts.total : null, takes: () => true, leave: () => { closeThread(); go(to, text, day); } });
 }
 
 const workInbox = () => workInboxFor("", "Inbox", counts.total);
@@ -486,6 +530,7 @@ async function workInboxFor(text, name, total) {
 async function refresh(quiet, sent = false) {
   if (!account) return;
   loadLabels();
+  if (atCalendar()) return loadCalendar({ quiet });
   const run = ++listRun;
   try {
     const page = await fetchPage();
@@ -546,7 +591,7 @@ async function act(action, ids = targets(), quiet = false) {
     if (action === "archive" || action === "trash") t.in_inbox = false;
     if (action === "move_to_inbox" || action === "untrash") t.in_inbox = true;
   }
-  const leaves = action === "trash" || (action === "archive" && (place === "inbox" || place === "home")) || (DONE[action] && (place === "trash" || place === "spam"));
+  const leaves = action === "trash" || (action === "archive" && onlyInbox()) || (DONE[action] && (place === "trash" || place === "spam"));
   const gone = new Set(list.map((t) => t.id));
   if (leaves) dropRows(gone);
   if (DONE[action]) for (const id of gone) checked.delete(id);
@@ -566,6 +611,7 @@ async function act(action, ids = targets(), quiet = false) {
   }
   countUnread();
   if (!DONE[action]) return null;
+  if (atCalendar()) refresh(true); // Others of that day take the free places.
   const undo = async () => {
     lastUndo = null;
     try {
@@ -787,7 +833,7 @@ async function setLabels(chosen, add, remove, quiet = false, done = null) {
   if (open && ids.has(open.thread.id)) open.summary.labels = list.find((t) => t.id === open.thread.id).labels;
   const leavesInbox = remove.includes("INBOX");
   if (leavesInbox) for (const t of list) t.in_inbox = false;
-  if (!search && (remove.includes(labelId()) && (done || !working()) || leavesInbox && (view === "inbox" || view === "home"))) {
+  if (!search && (remove.includes(labelId()) && (done || !working()) || leavesInbox && onlyInbox())) {
     dropRows(ids);
     if (open && ids.has(open.thread.id)) closeThread();
   }
@@ -803,6 +849,7 @@ async function setLabels(chosen, add, remove, quiet = false, done = null) {
     return false;
   }
   if (leavesInbox) countUnread();
+  if (atCalendar()) refresh(true);
   const undo = async () => {
     lastUndo = null;
     try {
@@ -913,6 +960,7 @@ const hero = (subject) => h("header", { class: "hero" }, h("h2", {}, subject || 
 /** Back to the list, or to the whole home screen. */
 function leaveThread() {
   const id = open?.thread.id;
+  if (!id && dayShown) return leaveDay();
   if (!id) { closeThread(); return drawList(); }
   morph(id, () => { closeThread(); drawList(); });
 }
@@ -1115,7 +1163,7 @@ async function saveFile(m, a, from = {}) {
 
 const HELP = [["Ctrl+K", "Do anything"], ["w", "Work through this list"], ["1 to 9, ← / →", "While doing that: label, previous / next mail"], ["j / k", "Next / previous"], ["o or Enter", "Open"], ["u or Esc", "Back to list"], ["x", "Select"], ["d", "No reply needed"],
   ["e", "Archive"], ["#", "Trash"], ["s", "Star"], ["l", "Label"], ["v", "Move to a label"], ["z", "Undo"], ["Shift+I / Shift+U", "Mark read / unread"], ["c", "Compose"],
-  ["r / a / f", "Reply / all / forward"], ["Ctrl+Enter", "Send"], ["/", "Search"], ["g then h, i, s, t, d, a", "Home, inbox, starred, sent, drafts, all"],
+  ["r / a / f", "Reply / all / forward"], ["Ctrl+Enter", "Send"], ["/", "Search"], ["g then h, c, i, s, t, d, a", "Home, calendar, inbox, starred, sent, drafts, all"], ["← / →, t", "In the calendar: other days, today"],
   ["Ctrl+R", "Refresh"], ["?", "This list"]];
 
 function showHelp() {
@@ -1127,12 +1175,12 @@ function showHelp() {
 
 function move(step) {
   const rows = () => [...$("threads").querySelectorAll("[data-id]")]; // Not those in a closed group.
-  const ids = rows().map((r) => r.dataset.id);
+  const ids = [...new Set(rows().map((r) => r.dataset.id))]; // On the calendar one can be on several days.
   if (!ids.length) return;
   const at = Math.max(0, Math.min(ids.length - 1, ids.indexOf(threads[cursor]?.id) + step));
   cursor = threads.findIndex((t) => t.id === ids[at]);
   drawList();
-  rows()[at].scrollIntoView({ block: "nearest" });
+  rows().find((r) => r.dataset.id === ids[at]).scrollIntoView({ block: "nearest" });
   if ($("app").classList.contains("reading") && !threads[cursor].only_draft) openThread(threads[cursor]);
 }
 
@@ -1182,10 +1230,13 @@ function keys(e) {
   const last = newest();
   const reading = $("app").classList.contains("reading");
   const at = targets().map(row).filter(Boolean);
-  const jump = Date.now() - afterG < 1200 && { h: "home", i: "inbox", s: "starred", t: "sent", d: "drafts", a: "all" }[e.key];
+  const jump = Date.now() - afterG < 1200 && { h: "home", c: "calendar", i: "inbox", s: "starred", t: "sent", d: "drafts", a: "all" }[e.key];
   afterG = 0;
   const run = jump ? () => { closeThread(); go(jump); } : {
     j: () => move(1), k: () => move(-1), ArrowDown: !reading && (() => move(1)), ArrowUp: !reading && (() => move(-1)),
+    ...(atCalendar() && !reading ? {
+      ArrowLeft: () => { turnWeek(-1); go("calendar"); }, ArrowRight: () => { turnWeek(1); go("calendar"); }, t: () => { showToday(); go("calendar"); },
+    } : {}),
     o: () => threads[cursor] && openThread(threads[cursor]),
     Enter: () => threads[cursor] && openThread(threads[cursor]),
     u: leaveThread, Escape: leaveThread,

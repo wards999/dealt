@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 const PAGE_SIZE: usize = 25;
+const PEEK_COUNT: usize = 100;
 /// How far the home screen looks. Together with the messages it reads this has
 /// to stay well inside the quota for one minute.
 const HOME_INBOX: usize = 50;
@@ -74,6 +75,15 @@ pub struct Label {
 pub struct Page {
     pub threads: Vec<ThreadSummary>,
     pub next: Option<String>,
+}
+
+/// The first conversations a search finds, and how many there are.
+#[derive(Debug, Serialize)]
+pub struct Peek {
+    pub threads: Vec<ThreadSummary>,
+    pub total: usize,
+    /// There are more than `total`.
+    pub more: bool,
 }
 
 /// Conversations in the whole inbox.
@@ -193,6 +203,21 @@ impl Client {
         }
         query.extend(page.map(|p| ("pageToken", p)));
         self.page(query, in_trash).await
+    }
+
+    /// Counting costs one request; only the first `show` are read.
+    pub async fn peek(&self, search: &str, show: usize) -> Result<Peek> {
+        let query = vec![("maxResults", PEEK_COUNT.to_string()), ("q", search.to_string())];
+        let found = self.get("threads".into(), query).await?;
+        let empty = Vec::new();
+        let listed = found["threads"].as_array().unwrap_or(&empty);
+        let reads: Vec<_> = listed.iter().take(show).map(|t| self.summary(t, false)).collect();
+        let threads: Vec<Option<ThreadSummary>> = stream::iter(reads).buffered(PARALLEL).try_collect().await?;
+        Ok(Peek {
+            threads: threads.into_iter().flatten().collect(),
+            total: listed.len(),
+            more: found["nextPageToken"].is_string(),
+        })
     }
 
     async fn page(&self, query: Vec<(&'static str, String)>, in_trash: bool) -> Result<Page> {
@@ -650,6 +675,24 @@ mod tests {
         c.act(&Action::Untrash, &t.id, &t.last_message_id).await.unwrap();
         c.act(&Action::MoveToInbox, &t.id, &t.last_message_id).await.unwrap();
         assert!(listed(View::Inbox).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_day_is_counted_but_only_its_first_mail_is_read() {
+        let c = client().await;
+        let now = chrono::Utc::now().timestamp();
+        let all = c.peek(&format!("after:0 before:{} -in:sent -in:drafts", now + 60), 3).await.unwrap();
+        assert_eq!(all.threads.len(), 3);
+        assert!(all.total > 3);
+        assert!(all.threads.iter().all(|t| !t.only_draft));
+        // The parts add up, except for conversations with mail on both sides.
+        let middle = now - 3 * 86_400;
+        let old = c.peek(&format!("after:0 before:{middle} -in:sent -in:drafts"), 3).await.unwrap();
+        let new = c.peek(&format!("after:{} before:{} -in:sent -in:drafts", middle - 1, now + 60), 3).await.unwrap();
+        assert!(old.total > 0 && new.total > 0 && old.total < all.total && new.total < all.total);
+        assert!(old.total + new.total >= all.total);
+        let none = c.peek(&format!("after:{} before:{}", now + 60, now + 120), 3).await.unwrap();
+        assert!(none.threads.is_empty() && none.total == 0 && !none.more);
     }
 
     #[tokio::test]

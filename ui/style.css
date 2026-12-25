@@ -185,8 +185,56 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: roun
 
 #list-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 14px 10px 20px; }
 #list-head:empty { display: none; }
-#list-head h2 { font: 640 30px/1.1 var(--display); letter-spacing: -.04em; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#list-head .back { padding: 9px; line-height: 0; background: var(--hover); color: inherit; }
+#list-head .back svg { width: 18px; height: 18px; }
+#list-head h2 { flex: 1; font: 640 30px/1.1 var(--display); letter-spacing: -.04em; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #list-head button { flex: none; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+
+/* ---------- Calendar ---------- */
+
+.calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: auto 1fr; gap: 6px; min-height: calc(100vh - 124px); padding: 4px 12px 0; }
+.calendar .span { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 14px 2px 12px; }
+.span h2 { flex: 1; font: 620 clamp(30px, 6cqi, 68px)/1 var(--display); letter-spacing: -.05em; margin: 0; white-space: nowrap; }
+.turns { display: flex; gap: 6px; }
+.turn { padding: 9px 12px; line-height: 0; }
+.turn svg { width: 17px; height: 17px; }
+.scope { display: flex; padding: 3px; border-radius: 99px; background: var(--active); }
+.scope button { border: 0; background: none; padding: 5px 14px; }
+.scope button[aria-pressed=true] { background: var(--panel); font-weight: 600; }
+.day { min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: 22px; background: var(--panel); }
+.day.today { box-shadow: inset 0 0 0 2px var(--text); }
+.day .date { display: flex; align-items: baseline; justify-content: space-between; border: 0; border-radius: 16px; background: none; padding: 6px 10px; }
+.day .date:disabled { opacity: 1; }
+.day .date:not(:disabled):hover, .day .rest:hover { background: var(--active); }
+.date span { font-size: 13px; font-weight: 600; color: var(--quiet); }
+.date b { font: 620 28px/1 var(--display); letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.day .rest { border: 0; background: none; padding: 5px; font-weight: 600; color: var(--quiet); }
+.day.coming ul { height: 44px; border-radius: 16px; background: var(--hover); }
+.day ul { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.chip { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 5px 9px 5px 6px; border-radius: 16px; font-size: 12px; line-height: 1.35; cursor: pointer; background: color-mix(in srgb, var(--c) 16%, var(--panel)); }
+.chip .text { min-width: 0; }
+.chip .text span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip .from { font-weight: 600; }
+.chip .text span:last-child { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere; }
+.chip .avatar { width: 24px; height: 24px; font-size: 9px; }
+.chip:hover { background: color-mix(in srgb, var(--c) 38%, var(--panel)); }
+.chip.unread { background: var(--c); color: var(--ink); font-weight: 600; }
+.chip.unread .from { font-weight: 750; }
+.chip.unread .avatar { background: var(--ink); color: var(--c); }
+.chip:is(.open, .cursor) { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--text); }
+/* Beside an open mail, and in a small window, there is only room for faces. */
+@container (max-width: 700px) {
+  .calendar { gap: 3px; padding: 4px 8px 0; }
+  .day { padding: 3px; border-radius: 16px; }
+  .day .date { flex-direction: column; align-items: center; gap: 2px; padding: 5px 0; }
+  .date span { font-size: 11px; }
+  .date b { font-size: 20px; }
+  .day ul { align-items: center; }
+  .chip { padding: 3px; border-radius: 99px; }
+  .chip .avatar { width: 30px; height: 30px; font-size: 10px; }
+  .chip .text { display: none; }
+  .day .rest { padding: 3px 0; font-size: 12px; }
+}
 
 /* ---------- New mail ---------- */
 

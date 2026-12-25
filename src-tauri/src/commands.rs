@@ -5,7 +5,7 @@ use crate::{keychain, IMAGE_BASE};
 use futures::stream::{self, StreamExt};
 use mailcore::address::Address;
 use mailcore::auth::{self, ClientConfig, SignIn};
-use mailcore::client::{Action, Client, Counts, Label, LabelColor, Page, View};
+use mailcore::client::{Action, Client, Counts, Label, LabelColor, Page, Peek, View};
 use mailcore::client::SavedDraft;
 use mailcore::compose::{Draft, File, Mode, Stage, Template, MAX_ATTACHMENTS};
 use mailcore::message::Thread;
@@ -170,6 +170,11 @@ pub async fn sign_out(app: Shared<'_>) -> Result<Option<String>> {
 #[tauri::command]
 pub async fn list(app: Shared<'_>, view: View, search: String, page: Option<String>) -> Result<Page> {
     check(&app, app.client()?.list(view, &search, page).await)
+}
+
+#[tauri::command]
+pub async fn peek(app: Shared<'_>, search: String, show: usize) -> Result<Peek> {
+    check(&app, app.client()?.peek(&search, show).await)
 }
 
 /// Runs `work` on what the user sorted by hand, reading the file if needed.
