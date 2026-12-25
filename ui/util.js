@@ -31,6 +31,7 @@ const ICONS = {
   spam: "M5.5 2h5L14 5.5v5L10.5 14h-5L2 10.5v-5zM8 5v3.5M8 11h.01",
   search: "M11 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M10 10l3.5 3.5",
   refresh: "M13 8a5 5 0 1 1-1.6-3.7M13 2v3h-3",
+  next: "M2.5 8h11M9 3.5l4.5 4.5L9 12.5",
   person: "M8 8a2.8 2.8 0 1 0 0-5.6A2.8 2.8 0 0 0 8 8zM2.5 13.5c.6-2.5 2.8-3.7 5.5-3.7s4.9 1.2 5.5 3.7",
   bill: "M3.5 2v12l1.5-1 1.5 1 1.5-1 1.5 1 1.5-1 1.5 1V2zM6 5.5h4M6 8.5h4",
   news: "M2 3h9v10H3.5A1.5 1.5 0 0 1 2 11.5zM11 6h3v5.5a1.5 1.5 0 0 1-3 0M4.5 6h4M4.5 8.5h4",
@@ -102,6 +103,8 @@ export const errorText = (e) =>
 /** Shows a short message with optional buttons. Returns a function that removes it. */
 export function toast(text, { actions = {}, seconds = 6 } = {}) {
   const close = () => { clearTimeout(timer); el.remove(); };
+  // One failure can stop several requests; saying it once is enough.
+  for (const old of [...$("toasts").children]) if (old.textContent === text) old.remove();
   const el = h("div", { class: "toast" }, h("span", {}, text),
     ...Object.entries(actions).map(([label, run]) =>
       h("button", { type: "button", onclick: () => { close(); run(); } }, label)));

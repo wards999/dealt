@@ -76,6 +76,13 @@ pub struct Page {
     pub next: Option<String>,
 }
 
+/// Conversations in the whole inbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Counts {
+    pub unread: u64,
+    pub total: u64,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct LabelColor {
     pub text: String,
@@ -297,9 +304,20 @@ impl Client {
         label(&answer).ok_or_else(|| Error::Api("Gmail did not confirm the new color".into()))
     }
 
-    pub async fn unread_count(&self) -> Result<u64> {
+    pub async fn create_label(&self, name: &str) -> Result<Label> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::invalid("Give the label a name"));
+        }
+        let payload = Payload::Post(json!({"name": name, "labelListVisibility": "labelShow", "messageListVisibility": "show"}));
+        let answer = parse(&self.transport.call(Request { path: "labels".into(), query: vec![], payload }).await?)?;
+        label(&answer).ok_or_else(|| Error::Api("Gmail did not confirm the new label".into()))
+    }
+
+    pub async fn inbox_counts(&self) -> Result<Counts> {
         let label = self.get("labels/INBOX".into(), vec![]).await?;
-        Ok(label["threadsUnread"].as_u64().unwrap_or(0))
+        let count = |key: &str| label[key].as_u64().unwrap_or(0);
+        Ok(Counts { unread: count("threadsUnread"), total: count("threadsTotal") })
     }
 
     pub async fn thread(&self, thread_id: &str, in_trash: bool) -> Result<Thread> {
@@ -616,9 +634,9 @@ mod tests {
     async fn actions_change_what_the_next_list_shows() {
         let c = client().await;
         let t = c.list(View::Inbox, "is:unread", None).await.unwrap().threads.remove(0);
-        let before = c.unread_count().await.unwrap();
+        let before = c.inbox_counts().await.unwrap();
         c.act(&Action::MarkRead, &t.id, &t.last_message_id).await.unwrap();
-        assert_eq!(c.unread_count().await.unwrap(), before - 1);
+        assert_eq!(c.inbox_counts().await.unwrap(), Counts { unread: before.unread - 1, ..before });
         c.act(&Action::Star, &t.id, &t.last_message_id).await.unwrap();
         let listed = |v: View| { let (c, id) = (&c, t.id.clone()); async move {
             c.list(v, "", None).await.unwrap().threads.into_iter().find(|x| x.id == id)
@@ -846,5 +864,39 @@ mod tests {
         let emails: Vec<_> = send_as(&v, "a@x.com").into_iter().map(|a| a.email).collect();
         assert_eq!(emails, ["c@x.com", "a@x.com"]);
         assert_eq!(send_as(&json!({}), "a@x.com").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_new_label_can_be_used_at_once() {
+        let c = client().await;
+        let made = c.create_label(" Garden ").await.unwrap();
+        assert_eq!(made.name, "Garden");
+        assert!(c.labels().await.unwrap().contains(&made));
+        assert!(c.create_label("garden").await.is_err(), "the name is taken");
+        assert!(c.create_label(" ").await.is_err());
+        let t = c.list(View::Inbox, "", None).await.unwrap().threads.remove(0);
+        c.act(&Action::Label { add: vec![made.id.clone()], remove: vec![] }, &t.id, &t.last_message_id).await.unwrap();
+        assert_eq!(c.list(View::Label(made.id), "", None).await.unwrap().threads[0].id, t.id);
+    }
+
+    #[tokio::test]
+    async fn archiving_while_paging_skips_nothing() {
+        let c = client().await;
+        let total = c.inbox_counts().await.unwrap().total as usize;
+        let mut seen = std::collections::HashSet::new();
+        let mut page = None;
+        loop {
+            let found = c.list(View::Inbox, "", page).await.unwrap();
+            for t in found.threads {
+                c.act(&Action::Archive, &t.id, &t.last_message_id).await.unwrap();
+                seen.insert(t.id);
+            }
+            page = found.next;
+            if page.is_none() {
+                break;
+            }
+        }
+        assert_eq!(seen.len(), total);
+        assert_eq!(c.inbox_counts().await.unwrap().total, 0);
     }
 }

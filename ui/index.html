@@ -53,6 +53,7 @@
       </form>
       <div id="bulk" hidden></div>
       <div id="list-scroll">
+        <div id="list-head"></div>
         <ul id="threads"></ul>
         <p id="list-note" class="quiet" role="status"></p>
         <button id="more" hidden>Load more</button>
@@ -61,8 +62,10 @@
     </section>
 
     <section id="thread-pane" aria-label="Conversation">
+      <div id="work-top"></div>
       <div id="thread" tabindex="-1"></div>
       <div id="dock" hidden><div id="dock-bar"></div></div>
+      <div id="deck" role="toolbar" aria-label="What to do with this mail" hidden></div>
     </section>
   </div>
 
@@ -99,6 +102,7 @@
     </footer>
   </form>
 
+  <div id="arrived" role="status" hidden></div>
   <div id="toasts" role="status"></div>
   <dialog id="help"></dialog>
   <dialog id="palette" aria-label="Command box"></dialog>

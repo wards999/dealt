@@ -5,6 +5,8 @@ export const PLACES = {
   person: ["From people", "person"], bill: ["Bills and receipts", "bill"], news: ["Newsletters and lists", "news"], update: ["Updates and alerts", "bell"],
 };
 const unfolded = new Set();
+const NEW_SHOWN = 6;
+let allNew = false;
 
 const ago = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 function since(ms) {
@@ -29,18 +31,27 @@ function tile(t, use, size) {
   return el;
 }
 
+/** New mail that asks for nothing. */
+function plainTile(t, use) {
+  const el = h("li", { class: ["tile", "fresh", t.unread && "unread", ...use.marks(t)].filter(Boolean).join(" "), "data-id": t.id, onclick: () => use.open(t) },
+    h("div", { class: "top" }, avatar(about(t), t.person ?? about(t)), h("span", { class: "who" }, about(t)), h("span", { class: "date" }, shortDate(t.date_ms))),
+    h("div", { class: "ask" }, t.subject || "(no subject)"),
+    h("div", { class: "foot" }, h("span", { class: "subject" }, t.snippet), use.tags(t)), use.quick(t));
+  el.style.setProperty("--c", colorOf(t.person ?? about(t)));
+  return el;
+}
+
 function group(place, list, use) {
   const [name, picture] = PLACES[place];
   const show = unfolded.has(place);
-  const unread = list.filter((t) => t.unread).length;
   const faces = [...new Map(list.map((t) => [t.person, t])).values()];
   const clearable = place === "person" ? [] : list.filter((t) => !t.starred && t.in_inbox);
   return h("li", { class: show ? "group unfolded" : "group" },
     h("button", { type: "button", class: "fold", "aria-expanded": String(show), onclick: () => { if (!unfolded.delete(place)) unfolded.add(place); use.redraw(); } },
-      h("span", { class: "n" }, String(list.length)), icon(picture), h("span", { class: "name" }, name),
-      h("span", { class: "quiet" }, unread ? `${unread} unread` : "All read")),
-    h("span", { class: "faces" }, ...faces.slice(0, 5).map((t) => avatar(about(t), t.person ?? about(t)))),
-    clearable.length ? h("button", { type: "button", class: "clear", title: "Archive these. Starred mail stays.", onclick: () => use.archive(clearable.map((t) => t.id)) }, "Archive all") : null,
+      h("span", { class: "n" }, String(list.length)), h("span", { class: "name" }, icon(picture), name)),
+    h("span", { class: "faces" }, ...faces.slice(0, 3).map((t) => avatar(about(t), t.person ?? about(t)))),
+    h("span", { class: "clear" }, h("button", { type: "button", onclick: () => use.work(name, list) }, "Work through"),
+      clearable.length ? h("button", { type: "button", title: "Archive these. Starred mail stays.", onclick: () => use.archive(clearable.map((t) => t.id)) }, "Archive all") : null),
     show ? h("ul", {}, ...list.map(use.row)) : null);
 }
 
@@ -48,13 +59,22 @@ const heading = (text) => h("li", { class: "heading" }, h("h2", {}, text));
 
 /** Returns the list's contents. */
 export function drawHome(threads, more, use) {
-  const at = (place) => threads.filter((t) => t.place === place);
+  const arrived = threads.filter(use.fresh).sort((a, b) => (b.place === "reply") - (a.place === "reply") || b.date_ms - a.date_ms);
+  const at = (place) => threads.filter((t) => t.place === place && !arrived.includes(t));
   const [reply, waiting] = [at("reply"), at("waiting")];
   const people = new Set(reply.map((t) => t.sender?.email.toLowerCase())).size;
   const groups = Object.keys(PLACES).map((p) => [p, at(p)]).filter(([, list]) => list.length);
   const sized = (list) => list.length === 1 ? "only" : list.length > 2 && "many";
+  const seen = threads.filter((t) => t.unread && t.in_inbox).length;
+  const unread = more ? Math.max(seen, use.counts.unread) : seen;
   const all = [
-    heading(!reply.length ? "Nobody is waiting for you" : people === 1 ? "Reply to 1 person" : `Reply to ${people} people`),
+    heading(unread ? `${unread} new ${unread === 1 ? "mail" : "mails"}` : "Nothing new"),
+    h("li", { class: "starts" },
+      unread ? h("button", { type: "button", class: "primary", onclick: use.workNew }, "Go through the new ones") : null,
+      use.counts.total ? h("button", { type: "button", class: unread ? null : "primary", onclick: use.workInbox }, `Work through the whole inbox · ${use.counts.total}`) : null),
+    ...arrived.slice(0, allNew ? undefined : NEW_SHOWN).map((t) => t.place === "reply" ? tile(t, use, sized(arrived)) : plainTile(t, use)),
+    arrived.length > NEW_SHOWN ? h("li", { class: "end" }, h("button", { type: "button", onclick: () => { allNew = !allNew; use.redraw(); } }, allNew ? "Show fewer" : `Show ${arrived.length - NEW_SHOWN} more`)) : null,
+    ...(reply.length ? [heading(people === 1 ? "Reply to 1 person" : `Reply to ${people} people`)] : []),
     ...reply.map((t) => tile(t, use, sized(reply))),
     ...(waiting.length ? [heading(waiting.length === 1 ? "Waiting for 1 answer" : `Waiting for ${waiting.length} answers`), ...waiting.map((t) => tile(t, use, sized(waiting)))] : []),
     ...(groups.length ? [heading("Everything else"), ...groups.map(([p, list]) => group(p, list, use))] : []),

@@ -1,0 +1,259 @@
+// Working through a pile of mail: one conversation at a time, and whatever is
+// decided about it brings up the next.
+import { $, h, icon, avatar } from "./util.js";
+
+const CHIPS = 9; // one for each number key
+const AHEAD = 10; // fewer than this left: get another page
+
+let use = null; // what the page can do, see setUpWork
+let work = null;
+
+export const setUpWork = (page) => { use = page; };
+export const working = () => !!work;
+
+/**
+ * `ids` are conversations in the current list. `takes` tells whether one that
+ * turns up later belongs to the pile. With `paged`, the list's further pages are
+ * part of it, and `total` is the size of the whole if that is known. `leave` runs
+ * when the user stops.
+ */
+export function startWork({ name, ids, total = null, paged = false, takes = () => false, leave }) {
+  const known = use.threads();
+  work = {
+    name, total, paged, takes, leave, queue: [...ids], seen: new Set(known.map((t) => t.id)), newest: Math.max(0, ...known.map((t) => t.date_ms)),
+    now: null, moved: 0, history: [], arrived: new Set(), counts: { archive: 0, trash: 0, keep: 0, move_to_inbox: 0 }, labelled: new Set(),
+    chips: usual(known), ahead: null, busy: false,
+  };
+  $("app").classList.add("working");
+  next();
+}
+
+/** The labels used most in this mail. They keep their number to the end. */
+function usual(threads) {
+  const count = (l) => threads.filter((t) => t.labels.includes(l.id)).length;
+  return (use.labels() ?? []).map((l) => [l.id, count(l)]).sort((a, b) => b[1] - a[1]).slice(0, CHIPS).map(([id]) => id);
+}
+
+/** Ends it without going anywhere. */
+export function dropWork() {
+  work = null;
+  $("app").classList.remove("working");
+}
+
+export function stopWork() {
+  const { leave } = work;
+  dropWork();
+  leave();
+}
+
+/** Called when the list has changed: adds what belongs to the pile. */
+export function workChanged() {
+  if (!work) return;
+  const w = work;
+  // Read mail leaves a list of unread mail, but not while it is being dealt with.
+  if (w.now && !use.row(w.now)) use.restore([w.item]);
+  const came = use.threads().filter((t) => !w.seen.has(t.id) && !t.only_draft);
+  const fresh = [];
+  for (const t of came) {
+    w.seen.add(t.id);
+    if (!w.takes(t)) continue;
+    if (t.date_ms > w.newest) fresh.push(t.id);
+    else w.queue.push(t.id);
+  }
+  w.newest = Math.max(w.newest, ...came.map((t) => t.date_ms));
+  if (fresh.length) {
+    w.queue.unshift(...fresh);
+    fresh.forEach((id) => w.arrived.add(id));
+    if (w.total !== null) w.total += fresh.length;
+    if (!w.now && !w.busy && w.finished) return next();
+  }
+  draw();
+}
+
+const left = (w) => w.queue.length + (w.now ? 1 : 0);
+/** How many are still to come, also those not loaded yet. */
+function remaining(w) {
+  if (!use.hasMore() || !w.paged) return String(left(w));
+  return w.total === null ? `${left(w)}+` : String(Math.max(left(w), w.total - w.moved));
+}
+
+async function next() {
+  const w = work;
+  w.now = null;
+  w.finished = false;
+  const skip = () => { while (w.queue.length && !use.row(w.queue[0])) w.queue.shift(); };
+  skip();
+  if (!w.queue.length && w.paged && use.hasMore()) {
+    w.busy = true;
+    use.blank("Loading more…");
+    draw();
+    await use.loadMore();
+    skip();
+    // A refresh in between makes the first try void.
+    if (work === w && !w.queue.length && use.hasMore()) await use.loadMore();
+    w.busy = false;
+    if (work !== w) return;
+    skip();
+  }
+  if (!w.queue.length) return finish();
+  w.now = w.queue.shift();
+  skip();
+  const t = w.item = use.row(w.now);
+  const ready = w.ahead?.last === t.last_message_id ? w.ahead.thread : null;
+  draw();
+  arrive();
+  await use.show(t, ready);
+  if (work !== w || w.now !== t.id) return;
+  draw();
+  const following = use.row(w.queue[0]);
+  if (following) {
+    // Fetched early, so that it is there at once.
+    w.ahead = { last: following.last_message_id, thread: use.fetch(following) };
+    w.ahead.thread.catch(() => {});
+  }
+  if (w.queue.length < AHEAD && w.paged && use.hasMore()) use.loadMore();
+}
+
+function arrive() {
+  const el = $("thread");
+  el.classList.remove("arrive");
+  void el.offsetWidth; // Starts the movement again.
+  el.classList.add("arrive");
+}
+
+/** Does one thing with the conversation shown, or several, and moves on. */
+function decide(kind, ids = [work.now]) {
+  const w = work;
+  if (w.busy || !w.now) return;
+  const step = { kind, now: w.now, items: ids.map((id) => ({ ...use.row(id) })) };
+  const count = kind === "mark_unread" ? "keep" : kind;
+  step.back = () => {
+    w.counts[count] -= ids.length;
+    w.moved -= ids.length;
+    use.restore(step.items);
+    w.queue.unshift(...ids);
+  };
+  step.undo = kind === "keep" ? Promise.resolve(null) : use.act(kind, ids);
+  w.history.push(step);
+  w.counts[count] += ids.length;
+  w.moved += ids.length;
+  w.queue = w.queue.filter((id) => !ids.includes(id));
+  next();
+  step.undo.then((undo) => {
+    if (undo !== false || !w.history.includes(step)) return;
+    // Gmail did not do it, so it still has to be dealt with.
+    w.history.splice(w.history.indexOf(step), 1);
+    step.back();
+    if (work !== w) return;
+    if (w.finished) next();
+    else draw();
+  });
+}
+
+export function labelNow(add, remove) {
+  const w = work;
+  if (w.busy || !w.now) return;
+  const id = w.now;
+  const undo = use.label(use.row(id), add, remove);
+  w.history.push({ kind: "label", undo });
+  w.labelled.add(id);
+  draw();
+  undo.then(() => { if (work === w) draw(); });
+}
+
+function toggleLabel(id) {
+  const t = use.row(work.now);
+  if (!t || !id) return;
+  if (t.labels.includes(id)) labelNow([], [id]);
+  else labelNow([id], []);
+}
+
+async function undo() {
+  const w = work;
+  const step = w.history.at(-1);
+  if (!step || w.busy) return;
+  w.busy = true;
+  w.history.pop();
+  draw();
+  const run = await step.undo;
+  if (run) await run();
+  w.busy = false;
+  if (work !== w) return;
+  if (step.kind === "label") return draw();
+  if (w.now) w.queue.unshift(w.now);
+  if (run !== false) step.back();
+  next();
+}
+
+/** Others from the same sender that are still to come. */
+function alike(t) {
+  const { key } = use.person(t);
+  // A conversation with more people in it is not decided by who wrote last.
+  const from = (o) => o && o.senders.length === 1 && use.person(o).key === key;
+  return from(t) ? work.queue.filter((id) => from(use.row(id))) : [];
+}
+
+const big = (name, picture, key, run, kind = "") =>
+  h("button", { type: "button", class: `do ${kind}`, title: `${name} (${key})`, onclick: run }, icon(picture), h("span", {}, name), h("kbd", {}, key));
+
+function draw() {
+  const w = work;
+  if (!w) return;
+  const t = w.now && use.row(w.now);
+  const following = use.row(w.queue[0]);
+  const count = remaining(w);
+  const share = w.moved / Math.max(1, w.moved + (parseInt(count, 10) || 0));
+  $("work-top").replaceChildren(
+    h("button", { type: "button", onclick: stopWork, title: "Stop (Esc)" }, "Stop"),
+    h("div", { class: "left", role: "status" }, h("b", {}, count), ` left · ${w.name}`),
+    following && !w.finished ? h("div", { class: "following" }, w.arrived.has(following.id) ? "Just arrived" : "Next", avatar(use.person(following).name, use.person(following).key),
+      h("span", {}, following.subject || "(no subject)")) : h("div", { class: "following" }),
+    h("button", { type: "button", onclick: undo, disabled: w.history.length && !w.busy ? null : "", title: "Undo (z)" }, "Undo"),
+    h("div", { class: "progress" }));
+  $("work-top").lastChild.style.setProperty("--done", share);
+  $("deck").hidden = !t;
+  if (!t) return;
+  const person = use.person(t);
+  const same = alike(t);
+  const chips = w.chips.map((id) => use.labels()?.find((l) => l.id === id));
+  const everyone = (name, kind) => h("button", { type: "button", onclick: () => decide(kind, [w.now, ...same]) }, name);
+  $("deck").replaceChildren(
+    same.length ? h("div", { class: "alike" }, h("span", {}, `${same.length} more from ${person.name}`),
+      t.in_inbox ? everyone(`Archive all ${same.length + 1}`, "archive") : null, everyone(`Delete all ${same.length + 1}`, "trash")) : "",
+    h("div", { class: "chips" }, ...chips.map((l, i) => l && h("button", { type: "button", "aria-pressed": String(t.labels.includes(l.id)), title: `${l.name} (${i + 1})`,
+      onclick: () => toggleLabel(l.id) }, use.dot(l), h("span", {}, l.name), h("kbd", {}, String(i + 1)))),
+    h("button", { type: "button", onclick: use.chooseLabels, title: "All labels, or a new one (l)" }, "More labels", h("kbd", {}, "L"))),
+    h("div", { class: "dos" },
+      big("Delete", "trash", "Del", () => decide("trash")),
+      t.in_inbox ? big("Archive", "archive", "E", () => decide("archive")) : use.inSpam() ? big("Not spam", "inbox", "E", () => decide("move_to_inbox")) : "",
+      big("Reply", "sent", "R", use.reply),
+      big("Keep", "next", "→", () => decide("keep"), "keep")));
+}
+
+function finish() {
+  const w = work;
+  w.finished = true;
+  const n = w.counts;
+  const all = [["Archived", n.archive], ["Deleted", n.trash], ["Labelled", w.labelled.size], ["Not spam", n.move_to_inbox], ["Kept", n.keep]].filter(([, c]) => c);
+  use.blank(h("div", { class: "finished" }, h("h2", {}, w.moved ? "All done" : "Nothing left here"),
+    h("ul", {}, ...all.map(([name, c]) => h("li", {}, h("b", {}, String(c)), name))),
+    h("button", { type: "button", class: "primary", onclick: stopWork }, "Done")));
+  draw();
+  arrive();
+  $("thread").focus({ preventScroll: true });
+}
+
+/** Returns whether the key was for this. */
+export function workKey(e) {
+  const run = /^[1-9]$/.test(e.key) ? () => toggleLabel(work.chips[e.key - 1]) : {
+    e: () => { const t = use.row(work.now); if (t?.in_inbox) decide("archive"); else if (t && use.inSpam()) decide("move_to_inbox"); },
+    "#": () => decide("trash"), Delete: () => decide("trash"),
+    ArrowRight: () => decide("keep"), j: () => decide("keep"), U: () => decide("mark_unread"),
+    z: undo, l: () => work.now && use.chooseLabels(), Escape: stopWork, u: stopWork,
+    Enter: () => work.finished && stopWork(),
+  }[e.key];
+  if (!run) return false;
+  e.preventDefault();
+  if (!e.repeat) run(); // A key held down must not go through the pile.
+  return true;
+}

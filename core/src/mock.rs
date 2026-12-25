@@ -87,6 +87,8 @@ struct State {
     files: HashMap<String, Value>,
     /// Labels whose colour was changed, with what Gmail would answer.
     colors: HashMap<String, Value>,
+    /// Labels made by the user: ID and name.
+    made: Vec<(String, String)>,
     /// Draft IDs with the message each now holds.
     drafts: Vec<(String, String)>,
     counter: u64,
@@ -109,14 +111,14 @@ fn has_label(m: &Value, label: &str) -> bool {
     m["labelIds"].as_array().is_some_and(|l| l.iter().any(|x| x == label))
 }
 
-fn names_unknown_label(body: &Value) -> bool {
-    ["addLabelIds", "removeLabelIds"]
-        .iter()
-        .flat_map(|k| body[k].as_array().into_iter().flatten().filter_map(Value::as_str))
-        .any(|l| l.starts_with("Label_") && !LABELS.iter().any(|(id, ..)| *id == l))
-}
-
 impl State {
+    fn names_unknown_label(&self, body: &Value) -> bool {
+        ["addLabelIds", "removeLabelIds"]
+            .iter()
+            .flat_map(|k| body[k].as_array().into_iter().flatten().filter_map(Value::as_str))
+            .any(|l| l.starts_with("Label_") && self.label(l).is_none())
+    }
+
     fn next(&mut self) -> u64 {
         self.counter += 1;
         self.counter
@@ -176,9 +178,20 @@ impl State {
                 {"sendAsEmail": "sam@reedworks.example", "displayName": "Sam at Reedworks", "verificationStatus": "accepted"},
             ]})),
             (Payload::Get, ["labels"]) => {
-                let own = LABELS.iter().filter_map(|(id, ..)| self.label(id));
+                let made = self.made.iter().map(|(id, _)| id.as_str());
+                let own = LABELS.iter().map(|(id, ..)| *id).chain(made).filter_map(|id| self.label(id));
                 let system = ["INBOX", "UNREAD"].map(|id| json!({"id": id, "name": id, "type": "system"}));
                 Ok(json!({"labels": system.into_iter().chain(own).collect::<Vec<_>>()}))
+            }
+            (Payload::Post(body), ["labels"]) => {
+                let name = body["name"].as_str().unwrap_or("").to_string();
+                let taken = LABELS.iter().map(|(_, n, _)| *n).chain(self.made.iter().map(|(_, n)| n.as_str()));
+                if taken.into_iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+                    return Err(Error::Api("Label name exists or conflicts".into()));
+                }
+                let id = format!("Label_new{}", self.next());
+                self.made.push((id.clone(), name));
+                self.label(&id).ok_or_else(missing)
             }
             (Payload::Patch(body), ["labels", id]) => {
                 let color = &body["color"];
@@ -190,12 +203,11 @@ impl State {
                 self.label(id).ok_or_else(missing)
             }
             (Payload::Get, ["labels", label]) => {
-                let unread = self
-                    .threads
-                    .iter()
-                    .filter(|t| t.messages.iter().any(|m| has_label(m, label) && has_label(m, "UNREAD")))
-                    .count();
-                Ok(json!({"id": label, "threadsUnread": unread}))
+                let count = |unread: bool| {
+                    let counts = |m: &Value| has_label(m, label) && (!unread || has_label(m, "UNREAD"));
+                    self.threads.iter().filter(|t| t.messages.iter().any(counts)).count()
+                };
+                Ok(json!({"id": label, "threadsUnread": count(true), "threadsTotal": count(false)}))
             }
             (Payload::Get, ["drafts"]) => {
                 let all = self.drafts.iter().map(|(id, m)| json!({"id": id, "message": {"id": m}}));
@@ -245,7 +257,7 @@ impl State {
                 .cloned()
                 .ok_or_else(missing),
             (Payload::Get, ["messages", _, "attachments", id]) => self.files.get(*id).cloned().ok_or_else(missing),
-            (Payload::Post(body), _) if names_unknown_label(body) => Err(Error::Api("Invalid label".into())),
+            (Payload::Post(body), _) if self.names_unknown_label(body) => Err(Error::Api("Invalid label".into())),
             (Payload::Post(body), [kind, id, verb]) => self.change(kind, id, verb, body).ok_or_else(missing),
             (Payload::Send { metadata, raw }, ["messages", "send"]) => {
                 let thread = metadata["threadId"].as_str().map(String::from);
@@ -253,7 +265,10 @@ impl State {
                 if String::from_utf8_lossy(raw).contains("fail@example.com") {
                     return Err(Error::Api("Sample failure: this address always fails".into()));
                 }
-                let thread = self.add(raw, &["SENT"], 0, thread.as_deref())?;
+                let sent = crate::message::parse_message(&json!({"payload": payload_from_raw(raw)}));
+                let to_self = sent.to.iter().any(|a| a.email == EMAIL);
+                let labels: &[&str] = if to_self { &["SENT", "INBOX", "UNREAD"] } else { &["SENT"] };
+                let thread = self.add(raw, labels, 0, thread.as_deref())?;
                 Ok(json!({"threadId": thread}))
             }
             _ => Err(Error::Api(format!("The sample mailbox does not know “{}”", r.path))),
@@ -274,10 +289,11 @@ impl State {
     }
 
     fn label(&self, id: &str) -> Option<Value> {
-        let (id, name, color) = LABELS.iter().find(|(l, ..)| *l == id)?;
+        let made = self.made.iter().map(|(id, name)| (id.as_str(), name.as_str(), None));
+        let (id, name, color) = LABELS.iter().copied().chain(made).find(|(l, ..)| *l == id)?;
         let mut l = json!({"id": id, "name": name, "type": "user"});
         let original = color.map(|(text, background)| json!({"textColor": text, "backgroundColor": background}));
-        if let Some(color) = self.colors.get(*id).cloned().or(original).filter(|c| !c.is_null()) {
+        if let Some(color) = self.colors.get(id).cloned().or(original).filter(|c| !c.is_null()) {
             l["color"] = color;
         }
         Some(l)
@@ -329,16 +345,17 @@ impl State {
             .collect();
         found.sort_by_key(|(_, date)| -date);
         let size = param("maxResults").and_then(|n| n.parse().ok()).unwrap_or(100);
-        let start: usize = param("pageToken").and_then(|p| p.parse().ok()).unwrap_or(0);
+        // Like Gmail's, a page starts at a date: what left the list before it does not matter.
+        let before: i64 = param("pageToken").and_then(|p| p.parse().ok()).unwrap_or(i64::MAX);
+        found.retain(|(_, date)| *date < before);
         let threads: Vec<Value> = found
             .iter()
-            .skip(start)
             .take(size)
             .map(|(t, _)| json!({"id": t.id, "historyId": t.history.to_string()}))
             .collect();
         let mut v = json!({"threads": threads});
-        if start + size < found.len() {
-            v["nextPageToken"] = (start + size).to_string().into();
+        if size < found.len() {
+            v["nextPageToken"] = found[size - 1].1.to_string().into();
         }
         v
     }

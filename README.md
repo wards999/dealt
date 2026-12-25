@@ -12,7 +12,8 @@ are kept in `layout.json` in the app's settings folder.
 
 ## Home
 
-The app opens on **Home**, which sorts the newest 50 conversations in your inbox:
+The app opens on **Home**. New mail comes first, then the rest of the newest 50
+conversations in your inbox:
 
 - **Reply to**: someone wrote to you last and asked something.
 - **Waiting for**: you asked something in the last 30 days and nobody has answered.
@@ -25,6 +26,30 @@ conversation off the list until a new message arrives, and **Sort…** moves a
 conversation or everything from one sender. Those choices are kept in
 `sorting.json` in the settings folder, as Gmail's own IDs and hashed senders,
 without addresses or mail text. **Inbox** still shows everything unsorted.
+
+The app looks for new mail every 30 seconds and when you come back to it. New mail
+shows at the top of the window in any view, and the taskbar button gets a dot and
+flashes. It sends no system notifications, because Windows would store their text.
+
+## Working through mail
+
+**Go through the new ones** and **Work through** show a pile of mail one
+conversation at a time. What you decide brings up the next:
+
+| Key | |
+| --- | --- |
+| `Delete` or `#` | Move to trash |
+| `e` | Archive |
+| `→` or `j` | Keep in the inbox |
+| `1` to `9` | Put on or take off one of the labels shown |
+| `l` | All labels, or a new one |
+| `r` | Reply |
+| `z` | Undo, as often as you like |
+| `Esc` | Stop |
+
+When more mail in the pile is from the same sender, it can be archived or deleted
+in one go. Opening a mail marks it as read. `w` starts this in any list, also in a
+label or a search.
 
 ## 1. Set up Google (once, about ten minutes)
 

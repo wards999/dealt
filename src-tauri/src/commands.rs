@@ -5,7 +5,7 @@ use crate::{keychain, IMAGE_BASE};
 use futures::stream::{self, StreamExt};
 use mailcore::address::Address;
 use mailcore::auth::{self, ClientConfig, SignIn};
-use mailcore::client::{Action, Client, Label, LabelColor, Page, View};
+use mailcore::client::{Action, Client, Counts, Label, LabelColor, Page, View};
 use mailcore::client::SavedDraft;
 use mailcore::compose::{Draft, File, Mode, Stage, Template, MAX_ATTACHMENTS};
 use mailcore::message::Thread;
@@ -230,8 +230,40 @@ pub async fn set_label_color(app: Shared<'_>, id: String, color: Option<LabelCol
 }
 
 #[tauri::command]
-pub async fn unread_count(app: Shared<'_>) -> Result<u64> {
-    check(&app, app.client()?.unread_count().await)
+pub async fn create_label(app: Shared<'_>, name: String) -> Result<Label> {
+    check(&app, app.client()?.create_label(&name).await)
+}
+
+#[tauri::command]
+pub async fn inbox_counts(app: Shared<'_>) -> Result<Counts> {
+    check(&app, app.client()?.inbox_counts().await)
+}
+
+/// Shows on the taskbar or Dock how much is unread, and draws attention to new
+/// mail. Not with a system notification: Windows would store the mail's text.
+#[tauri::command]
+pub async fn announce(window: WebviewWindow, unread: u64, arrived: bool) {
+    let title = if unread > 0 { format!("({unread}) Gmail App") } else { "Gmail App".into() };
+    let _ = window.set_title(&title);
+    #[cfg(windows)]
+    let _ = window.set_overlay_icon((unread > 0).then(unread_dot));
+    #[cfg(not(windows))]
+    let _ = window.set_badge_count((unread > 0).then_some(unread as i64));
+    if arrived && !window.is_focused().unwrap_or(true) {
+        let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
+    }
+}
+
+#[cfg(windows)]
+fn unread_dot() -> tauri::image::Image<'static> {
+    const SIZE: u32 = 32;
+    let middle = (SIZE as f32 - 1.0) / 2.0;
+    let pixel = |i: u32| {
+        let (x, y) = ((i % SIZE) as f32 - middle, (i / SIZE) as f32 - middle);
+        let cover = (middle - x.hypot(y)).clamp(0.0, 1.0);
+        [0xff, 0x5a, 0x3c, (cover * 255.0) as u8]
+    };
+    tauri::image::Image::new_owned((0..SIZE * SIZE).flat_map(pixel).collect(), SIZE, SIZE)
 }
 
 #[tauri::command]

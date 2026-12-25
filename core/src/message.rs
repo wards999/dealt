@@ -103,6 +103,8 @@ pub struct ThreadSummary {
     pub labels: Vec<String>,
     /// The message a star or "mark unread" applies to.
     pub last_message_id: String,
+    /// Address of whoever else wrote last.
+    pub last_sender: Option<String>,
     #[serde(skip)]
     pub origin: Origin,
 }
@@ -436,6 +438,7 @@ pub fn parse_summary(v: &Value, in_trash: bool) -> Option<ThreadSummary> {
     let mut all_labels: Vec<String> = messages.iter().flat_map(|m| labels(m)).collect();
     all_labels.sort();
     all_labels.dedup();
+    let origin = origin(&sent);
     Some(ThreadSummary {
         id: text_of(v, "id").into(),
         subject: unstructured(header(&first["payload"], "Subject").unwrap_or("")),
@@ -453,7 +456,8 @@ pub fn parse_summary(v: &Value, in_trash: bool) -> Option<ThreadSummary> {
         in_inbox: has("INBOX"),
         labels: all_labels,
         last_message_id: text_of(last, "id").into(),
-        origin: origin(&sent),
+        last_sender: origin.from.as_ref().map(|a| a.email.clone()),
+        origin,
     })
 }
 
