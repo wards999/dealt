@@ -340,14 +340,22 @@ body:has(.working) #toasts { top: 10px; bottom: auto; left: 50%; translate: -50%
   .side h3 { margin: 6px 12px 4px; font-size: 14px; font-weight: 650; color: var(--quiet); }
   .working #work-top .following { visibility: hidden; }
 }
-.beside { flex: none; display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 1px 10px; align-items: baseline; padding: 12px 14px; border: 0; border-radius: 20px; text-align: left; background: var(--hover); filter: grayscale(1); transition: filter .2s, background .2s; }
-.beside:is(:hover, :focus-visible) { filter: none; background: var(--panel); }
+.beside { flex: none; display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 1px 10px; align-items: baseline; padding: 12px 14px; border: 0; border-radius: 20px; text-align: left; background: color-mix(in srgb, var(--c) var(--share), var(--panel)); transition: background .2s, transform .15s var(--spring); --share: 24%; }
+#done .beside { --share: 15%; }
+.side h3 + .beside { --share: 48%; }
+#done h3 + .beside { --share: 30%; }
+.beside:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--c) var(--share), var(--panel)); box-shadow: 0 0 0 2.5px var(--c); }
+.beside.flying { position: fixed; z-index: 4; margin: 0; overflow: hidden; pointer-events: none; visibility: visible !important; box-shadow: 0 14px 40px #0003; will-change: left, top, width, height; }
+.pile { display: inline-block; margin-left: 8px; padding: 1px 9px; border-radius: 99px; background: var(--active); color: var(--text); font-variant-numeric: tabular-nums; }
 .beside .avatar { grid-row: 1 / 4; align-self: start; width: 30px; height: 30px; font-size: 10px; }
 .beside .from { font-weight: 650; }
-.beside .note { font-size: 13px; color: var(--quiet); }
+.beside .note { font-size: 13px; }
+.beside .note.colored { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.beside .note svg { width: 20px; height: 20px; padding: 4px; margin: -4px 0; }
+.beside :is(.note, .snippet) { color: color-mix(in srgb, var(--text) 80%, transparent); }
 .beside .subject, .beside .snippet { grid-column: 2 / 4; }
 .beside :is(.from, .subject, .snippet) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.beside .snippet { color: var(--quiet); font-size: 14px; }
+.beside .snippet { font-size: 14px; }
 .side h3 + .beside { padding: 16px; }
 .side h3 + .beside .subject { margin: 4px 0; font: 640 20px/1.25 var(--display); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .side h3 + .beside .snippet { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
@@ -655,7 +663,7 @@ body:has(#app[hidden]) #toasts { width: min(460px, 90vw); }
 @keyframes rise { from { opacity: 0; transform: translateY(28px) scale(.97); } }
 @keyframes pop { from { opacity: 0; transform: scale(.92); } }
 @keyframes drop { from { opacity: 0; transform: translateY(-40px) scale(.9); } }
-@keyframes deal { from { opacity: 0; transform: translateX(70px) rotate(1.2deg); } }
+@keyframes deal { from { opacity: 0; transform: translateX(var(--deal, 70px)); } }
 @keyframes headline { from { opacity: 0; transform: translateY(.35em); letter-spacing: -.12em; } }
 .enter .heading:first-child h2 { animation: headline .8s var(--spring) backwards; }
 .enter :is(.tile, .group) { animation: rise .6s var(--spring) backwards; animation-delay: calc(var(--i) * 55ms); }

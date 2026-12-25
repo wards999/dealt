@@ -1,6 +1,7 @@
 // Working through a pile of mail: one conversation at a time, and whatever is
 // decided about it brings up the next.
-import { $, h, icon, avatar, shortDate } from "./util.js";
+import { $, h, icon, avatar, shortDate, colorOf } from "./util.js";
+import { still, placeOf, flyIn, flyOut, shift, bump, heading } from "./fly.js";
 
 const CHIPS = 9; // one for each number key
 const BESIDE = 8; // shown at each side
@@ -87,6 +88,7 @@ function remaining(w) {
 
 async function next() {
   const w = work;
+  w.hero = placeOf($("thread").querySelector(".hero")) ?? w.hero;
   w.now = null;
   w.finished = false;
   const skip = () => { while (w.queue.length && !use.row(w.queue[0])) w.queue.shift(); };
@@ -231,24 +233,57 @@ function jump(id) {
   next();
 }
 
-const VERDICTS = { archive: "Archived", trash: "Deleted", move: "Moved", move_to_inbox: "Not spam", keep: "Left as is", mark_unread: "Left unread" };
+const VERDICTS = {
+  archive: ["Archived", "archive"], trash: ["Deleted", "trash"], move: ["Moved", "folder"], move_to_inbox: ["Not spam", "inbox"],
+  keep: ["Left as is", "next"], mark_unread: ["Left unread", "unread"],
+};
 
 /** What is around the mail shown, where there is room for it. */
 function drawSides(w) {
+  if (w.busy && w.now) return; // Going back: the card stays until it can move.
+  const coming = w.queue.slice(0, BESIDE).map((id) => use.row(id)).filter(Boolean);
+  const handled = w.history.filter((s) => s.kind !== "label");
+  const past = handled.slice(-BESIDE).reverse();
+  // Drawn often, but only a change may start the movement again.
+  const now = JSON.stringify([w.now, handled.length, remaining(w), coming.map((t) => [t.id, t.subject, t.snippet, w.arrived.has(t.id)]), past.map((s) => [s.items[0].id, s.kind])]);
+  if (w.sides === now) return;
+  const first = !w.sides;
+  w.sides = now;
+
+  const before = new Map();
+  if (!first) for (const side of ["ahead", "done"]) for (const el of $(side).querySelectorAll(".beside")) before.set(el.dataset.id, { side, el, at: placeOf(el) });
   const card = (t, note, title, onclick) => {
     const { name, key } = use.person(t);
-    return h("button", { type: "button", class: "beside", title, onclick }, avatar(name, key), h("span", { class: "from" }, name), h("span", { class: "note" }, note),
+    const el = h("button", { type: "button", class: "beside", "data-id": t.id, title, onclick }, avatar(name, key), h("span", { class: "from" }, name), note,
       h("span", { class: "subject" }, t.subject || "(no subject)"), h("span", { class: "snippet" }, t.snippet));
+    el.style.setProperty("--c", colorOf(key));
+    return el;
   };
-  const show = (place, name, cards) => $(place).replaceChildren(...(cards.length ? [h("h3", {}, name), ...cards] : []));
-  const coming = w.queue.slice(0, BESIDE).map((id) => use.row(id)).filter(Boolean);
-  show("ahead", "Up next", coming.map((t) => card(t, w.arrived.has(t.id) ? "Just arrived" : shortDate(t.date_ms), "Go to this one now", () => jump(t.id))));
-  const past = w.history.filter((s) => s.kind !== "label").slice(-BESIDE).reverse();
-  show("done", "Done", past.map((s) => {
+  const show = (place, name, count, cards) => $(place).replaceChildren(...(cards.length ? [heading(name, count), ...cards] : []));
+  show("ahead", "Up next", w.now ? (/^\d+$/.test(remaining(w)) ? remaining(w) - 1 : remaining(w)) : w.queue.length,
+    coming.map((t) => card(t, h("span", { class: "note" }, w.arrived.has(t.id) ? "Just arrived" : shortDate(t.date_ms)), "Go to this one now", () => jump(t.id))));
+  show("done", "Done", handled.reduce((n, s) => n + s.items.length, 0), past.map((s) => {
     const n = s.items.length;
-    return card(s.items[0], n > 1 ? `${VERDICTS[s.kind]} · ${n} mails` : VERDICTS[s.kind],
+    const [verdict, picture] = VERDICTS[s.kind];
+    return card(s.items[0], h("span", { class: "note colored" }, icon(picture), n > 1 ? `${verdict} · ${n}` : verdict),
       leftAsIs(s) ? "Go back to this one" : "Undo this and go back to it", () => leftAsIs(s) ? previous(s) : undo(s));
   }));
+
+  const was = w.drawn;
+  w.drawn = w.now;
+  if (was === w.now && !first) return;
+  const came = before.get(w.now);
+  $("thread").style.setProperty("--deal", came?.side === "done" ? "-70px" : "70px");
+  if (still()) return;
+  for (const side of ["ahead", "done"]) {
+    $(side).querySelectorAll(".beside").forEach((el, i) => {
+      const old = before.get(el.dataset.id);
+      if (was && el.dataset.id === was) flyIn(el, w.hero);
+      else shift(el, old?.side === side ? old.at : null, i);
+    });
+  }
+  if (was && w.now !== was) bump($("done").querySelector(".beside")?.dataset.id === was ? $("done").querySelector(".pile") : null);
+  if (came) flyOut(came.el, came.at, w.hero);
 }
 
 /** Others from the same sender that are still to come. */

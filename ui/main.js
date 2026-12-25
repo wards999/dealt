@@ -1490,6 +1490,8 @@ $("search-form").addEventListener("submit", (e) => {
 // The clear button in the search box.
 $("search").addEventListener("search", () => { if (!$("search").value && search) go(view); });
 $("refresh").addEventListener("click", () => refresh());
+// Mail that is still moving in from the side must not be scrolled to sideways.
+$("thread").addEventListener("scroll", () => { if ($("thread").scrollLeft) $("thread").scrollLeft = 0; });
 $("open-palette").addEventListener("click", showPalette);
 $("more").addEventListener("click", () => load(true));
 document.addEventListener("keydown", keys);
