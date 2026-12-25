@@ -408,8 +408,23 @@ function who(t) {
 
 const marks = (t) => [open?.thread.id === t.id && "open", threads[cursor]?.id === t.id && "cursor", checked.has(t.id) && "checked"].filter(Boolean);
 
-const quickActions = (t) => h("span", { class: "quick" }, ...actionsFor([t]).map((a) =>
-  h("button", { type: "button", "aria-label": a.name, onclick: (e) => { e.stopPropagation(); a.run([t.id]); } }, icon(a.icon))));
+/**
+ * They turn up where a click may just be on its way to open the mail. So they work
+ * only once the pointer has rested on them; until then the click is for the mail.
+ */
+const REST_MS = 350;
+function quickActions(t) {
+  let timer = 0;
+  const box = h("span", { class: "quick", onpointerenter: () => { timer = setTimeout(() => box.classList.add("ready"), REST_MS); },
+    onpointerleave: () => { clearTimeout(timer); box.classList.remove("ready"); } },
+  ...actionsFor([t]).map((a) => h("button", { type: "button", "aria-label": a.name, onclick: (e) => {
+    const byKeyboard = e.detail === 0;
+    if (!byKeyboard && !box.classList.contains("ready")) return;
+    e.stopPropagation();
+    a.run([t.id]);
+  } }, icon(a.icon))));
+  return box;
+}
 
 /** Whose color a conversation has: the last person in it who is not the user. */
 function personOf(t) {
