@@ -255,6 +255,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: roun
 .scope button { border: 0; background: none; padding: 5px 14px; }
 .scope button[aria-pressed=true] { background: var(--panel); font-weight: 600; }
 #boxes button { flex: 1; min-width: 0; display: flex; justify-content: center; align-items: center; gap: 6px; padding: 7px 6px; }
+#boxes .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #boxes .count { font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
 #boxes[hidden] { display: none; }
 .tag.service { background: none; box-shadow: inset 0 0 0 1px var(--line); }
@@ -481,6 +482,21 @@ button.colored { display: flex; align-items: center; gap: 8px; padding: 4px 14px
 .theme-picture i { height: 9px; border-radius: 9px; background: var(--panel); }
 .theme-picture i:first-child { width: 45%; background: var(--accent); }
 .theme-picture i:last-child { width: 75%; background: var(--active); }
+.accounts li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 14px; margin-bottom: 8px; border-radius: 20px; background: var(--hover); }
+.accounts li p { margin: 0 !important; width: 100%; font-size: 14px !important; }
+.accounts .who { flex: 1; min-width: 180px; display: flex; flex-direction: column; overflow-wrap: anywhere; line-height: 1.35; }
+.accounts .who span { margin: 0; font-size: 13px; }
+.accounts .options button { padding: 5px 13px; }
+.accounts > .options button, .accounts .steps button { padding: 8px 16px; }
+.accounts .options button[aria-expanded=true] { background: var(--active); }
+#settings .steps { margin-top: 10px; padding: 14px 16px; border-radius: 20px; box-shadow: inset 0 0 0 1px var(--line); }
+#settings .accounts .steps p { margin: 0 0 10px; font-size: 14px; }
+#settings .accounts > p { margin: 0 0 10px; font-size: 14px; }
+.steps input { flex: 1; min-width: 200px; padding: 8px 14px; border: 0; border-radius: 99px; background: var(--hover); }
+.senders ul { max-height: 300px; overflow-y: auto; padding: 4px 14px; border-radius: 20px; background: var(--hover); }
+.senders li { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+.senders .who { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.senders li button { flex: none; padding: 5px 13px; }
 #open-settings { flex: none; margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 7px 12px; border: 0; border-radius: 12px; background: none; text-align: left; }
 #open-settings:hover { background: color-mix(in srgb, var(--text) 7%, transparent); }
 #open-settings svg { width: 17px; height: 17px; }

@@ -7,6 +7,7 @@ import { calendar, dayName, drawCalendar, loadDays, onSomeDay, searchFor, showTo
 import { markPlaces, setUpDragging } from "./drag.js";
 import { dropWork, labelNow, moveNow, setUpWork, startWork, workChanged, workKey, working } from "./work.js";
 import { setUpLayout } from "./layout.js";
+import { setUpAccounts } from "./accounts.js";
 import { openSettings, matchLook, setUpSettings } from "./settings.js";
 
 const VIEWS = { home: "Home", calendar: "Week", inbox: "Inbox", starred: "Starred", sent: "Sent", drafts: "Drafts", all: "All mail", spam: "Spam", trash: "Trash" };
@@ -44,7 +45,14 @@ const ask = (box, command, args = {}) => call(command, { mailbox: box, ...args }
 const invoke = (command, args) => ask(mailbox, command, args);
 const mark = (box, list) => { for (const t of list) t.mailbox = box; return list; };
 const several = (list) => new Set(list.map((t) => t.mailbox)).size > 1;
+/** What to call a mailbox: Gmail or Outlook, or by its address if there are more of the same. */
+function boxName(a) {
+  const alike = (part) => accounts.filter((b) => part(b) === part(a)).length > 1;
+  const user = (b) => b.email.split("@")[0];
+  return !alike((b) => b.service) ? a.service : alike(user) ? a.email : user(a);
+}
 const serviceOf = (t) => accounts[t.mailbox]?.service;
+const boxNameOf = (t) => accounts[t.mailbox] && boxName(accounts[t.mailbox]);
 
 /** The mailboxes whose mail is on screen. Only the calendar has more than one. */
 const shown = () => view === "calendar" && calendar.box === null ? accounts.map((_, i) => i) : [mailbox];
@@ -90,7 +98,7 @@ const words = () => outlook() ? { place: "folder", sticker: "category", stickers
 function drawMailboxes() {
   $("boxes").hidden = accounts.length < 2;
   $("boxes").replaceChildren(...accounts.map((a, i) => h("button", { type: "button", title: a.email, "aria-pressed": String(i === mailbox), onclick: () => openMailbox(i) },
-    a.service, countsOf[i]?.unread ? h("span", { class: "count" }, String(countsOf[i].unread)) : null)));
+    h("span", { class: "name" }, boxName(a)), countsOf[i]?.unread ? h("span", { class: "count" }, String(countsOf[i].unread)) : null)));
 }
 
 // ---------- Signing in ----------
@@ -107,6 +115,7 @@ function showWelcome(status, error, ended = false) {
   $("label-menu").close();
   $("color-menu").close();
   $("sort-menu").close();
+  $("settings").close();
   setComposeAccounts(null);
   document.title = "Gmail App";
   $("app").hidden = true;
@@ -123,17 +132,17 @@ function showWelcome(status, error, ended = false) {
 
 function showMailboxes(list) {
   accounts = list;
-  mailbox = 0;
+  mailbox = Math.max(0, list.findIndex((a) => !a.ended));
   labelsOf = list.map(() => null);
   countsOf = list.map(() => NOTHING);
   counts = NOTHING;
   calendar.box = null;
-  const a = account = list[0];
-  setComposeAccounts(list, 0);
+  const a = account = list[mailbox];
+  setComposeAccounts(list, mailbox);
   $("welcome").hidden = true;
   $("app").hidden = false;
   $("sample-badge").hidden = !a.sample;
-  $("sign-out").textContent = a.sample ? "Leave sample" : "Sign out";
+  $("sign-out").hidden = !a.sample;
   closeThread();
   labels = null;
   known = list.map(() => null);
@@ -150,15 +159,45 @@ async function enter(command) {
     const fallback = await invoke("status").catch(() => ({ has_client: false, accounts: [] }));
     return showWelcome(fallback, errorText(e), e?.kind === "signed_out");
   }
-  if (status.accounts.length) showMailboxes(status.accounts);
-  else showWelcome(status);
+  if (!status.accounts.length) return showWelcome(status);
+  showMailboxes(status.accounts);
+  if (status.closed.length) toast(`${status.closed.map((c) => c.email).join(" and ")} could not be opened.`, { seconds: 20, actions: { Settings: openSettings } });
+}
+
+/** After signing in: the same mailboxes with new ones at the end, or others altogether. */
+function added(status) {
+  const list = status.accounts;
+  const same = !account?.sample && accounts.every((a, i) => list[i]?.email === a.email);
+  if (!same) setComposeAccounts(null); // What was being written belonged to a sample.
+  if (!same || list.length !== accounts.length) return showMailboxes(list);
+  accounts = list;
+  account = list[mailbox];
+  setComposeAccounts(list, mailbox);
+  refresh();
+}
+
+/** Whether everything being written is safe in Drafts. */
+async function mayLeave() {
+  if (await flushDrafts()) return true;
+  throw { message: "A message you are writing could not be saved to Drafts, or is still being sent. Save or discard it first." };
+}
+
+async function signedOut(warning) {
+  const status = await invoke("status");
+  setComposeAccounts(null);
+  if (status.accounts.some((a) => !a.ended)) showMailboxes(status.accounts);
+  else showWelcome(status, warning);
 }
 
 /** Reports a problem, and returns to the sign-in page when Google ended the session. */
 async function failed(e) {
   if (e?.kind === "signed_out") {
-    const status = await invoke("status").catch(() => ({ has_client: true }));
-    showWelcome(status, e.message, true);
+    const status = await invoke("status").catch(() => ({ has_client: true, accounts: [] }));
+    const ended = status.accounts.filter((a) => a.ended);
+    if (ended.length === status.accounts.length) return showWelcome(status, e.message, true);
+    // The other mailboxes stay as they are.
+    accounts.forEach((a, i) => { a.ended = status.accounts[i]?.ended; });
+    toast(`The sign-in to ${ended.map((a) => a.email).join(" and ")} has ended.`, { seconds: 20, actions: { Settings: openSettings } });
   } else toast(errorText(e));
 }
 
@@ -271,7 +310,7 @@ function tags(t) {
 
 function rowTags(t) {
   const all = tags(t);
-  if (shown().length > 1) all.unshift(h("span", { class: "tag service" }, serviceOf(t)));
+  if (shown().length > 1) all.unshift(h("span", { class: "tag service" }, boxNameOf(t)));
   return all.length ? h("span", { class: "tags" }, ...all) : null;
 }
 
@@ -406,7 +445,7 @@ function drawList(note) {
   $("list-head").replaceChildren(...(pile.length ? [h("h2", {}, title()), button("Work through", workHere, "w")] : []));
   if (dayShown) $("list-head").prepend(h("button", { type: "button", class: "back", title: "Back to the week (Esc)", "aria-label": "Back to the week", onclick: leaveDay }, icon("previous")));
   $("threads").replaceChildren(...(atCalendar() ? drawCalendar({ row, marks, person: personOf, open: openThread, day: showDay, reload: () => { if (calendar.box !== null) select(calendar.box); return go("calendar"); },
-    services: accounts.length > 1 ? accounts.map((a) => a.service) : [], service: (t) => shown().length > 1 ? serviceOf(t) : null })
+    services: accounts.length > 1 ? accounts.map(boxName) : [], service: (t) => shown().length > 1 ? boxNameOf(t) : null })
     : !atHome() ? threads.map(drawRow) : note && !threads.length ? [] : drawHome(threads, homeMore, {
     marks, open: openThread, tags: rowTags, quick: quickActions, row: drawRow, redraw: () => drawList(),
     reply: answer, archive: (ids) => act("archive", ids), inbox: () => go("inbox"), work: workFrom, workInbox, workNew, counts,
@@ -1267,7 +1306,7 @@ function imageNotice(m, body, again) {
   if (!n || body.shown) {
     if (!left && !(n && body.always)) return [];
     const stop = n && body.always && body.trusted;
-    return [h("p", { class: "quiet pictures" }, [stop && `Pictures from ${m.from.email} always show.`, left].filter(Boolean).join(" "),
+    return [h("p", { class: "quiet pictures", "data-sender": stop ? m.from.email.toLowerCase() : null, onremoved: () => again(false) }, [stop && `Pictures from ${m.from.email} always show.`, left].filter(Boolean).join(" "),
       ...(stop ? [" ", h("button", { type: "button", class: "link", onclick: () => always(false) }, "Stop")] : []))];
   }
   const why = body.always && !body.trusted ? `This may not really be from ${m.from.email}, so its pictures are blocked.`
@@ -1349,10 +1388,12 @@ function showPalette() {
     ...(open ? [{ name: "Reply", hint: subject, picture: picture("sent"), run: reply }] : []),
     ...(chosen.length ? actionsFor(chosen).map((a) => ({ name: a.name, hint: subject, picture: picture(a.icon), run: () => a.run(ids) })) : []),
     ...Object.entries(VIEWS).map(([id, name]) => ({ name: `Go to ${name}`, picture: picture(id), run: () => { here(); go(id); } })),
-    ...accounts.map((a, i) => i !== mailbox && { name: `Go to ${a.service}`, hint: a.email, picture: picture("inbox"), run: () => openMailbox(i) }).filter(Boolean),
+    ...accounts.map((a, i) => i !== mailbox && { name: `Go to ${boxName(a)}`, hint: a.email, picture: picture("inbox"), run: () => openMailbox(i) }).filter(Boolean),
     ...(labels ?? []).map((l) => ({ name: l.name, hint: l.kind[0].toUpperCase() + l.kind.slice(1), picture: () => dot(l), run: () => { here(); go(`label:${l.id}`); } })),
     ...threads.map((t) => ({ name: t.subject || "(no subject)", hint: personOf(t).name, picture: () => avatar(personOf(t).name, personOf(t).key), run: () => openThread(t) })),
     { name: "Refresh", hint: "Ctrl+R", picture: picture("refresh"), run: () => refresh() },
+    { name: "Add or leave a mailbox", hint: "Settings", picture: picture("person"), run: openSettings },
+    { name: "Safe senders", hint: "Settings", picture: picture("person"), run: openSettings },
     { name: "Settings", hint: "Ctrl+,", picture: picture("settings"), run: openSettings },
     { name: "Keyboard shortcuts", hint: "?", picture: picture("all"), run: showHelp },
   ], (text) => ({ name: `Search mail for “${text}”`, picture: picture("search"), run: () => { here(); go(view, text); } }));
@@ -1430,9 +1471,9 @@ $("retry").addEventListener("click", () => enter("start"));
 $("open-sample").addEventListener("click", () => enter("open_sample"));
 $("sign-out").addEventListener("click", async () => {
   try {
-    if (!await flushDrafts()) return toast("A message you are writing could not be saved to Drafts. Save or discard it first.");
-    const warning = await invoke("sign_out");
-    showWelcome(await invoke("status"), warning);
+    await mayLeave();
+    await invoke("sign_out");
+    showWelcome(await invoke("status"));
   } catch (e) { failed(e); }
 });
 $("compose-button").addEventListener("click", () => compose());
@@ -1455,6 +1496,7 @@ setUpCompose({
   afterSend: () => refresh(true, true), afterSave: () => { if (view === "drafts" && !search) refresh(true); },
 });
 setUpLayout();
+setUpAccounts({ added, mayLeave, signedOut });
 $("open-settings").prepend(icon("settings"));
 setUpDragging({
   dropOn,

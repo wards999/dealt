@@ -6,7 +6,7 @@ use crate::html;
 use crate::message::{Message, Origin, Sender, ThreadSummary};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 /// In the order the home screen shows them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -45,14 +45,15 @@ pub struct Home {
 const KEEP_CHOICES: usize = 2000;
 
 /// What the user sorted by hand. Goes in a file, so it holds no mail content:
-/// Gmail's IDs, and senders only as hashes.
+/// Gmail's IDs, and senders as hashes. Only the safe senders are there by
+/// address, because the user has to be able to look through them.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Choices {
     threads: HashMap<String, Choice>,
     senders: HashMap<String, Place>,
-    /// Senders whose remote images show without asking.
-    pictures: HashSet<String>,
+    /// Addresses whose remote images show without asking.
+    safe_senders: BTreeSet<String>,
     counter: u64,
 }
 
@@ -97,16 +98,20 @@ impl Choices {
     }
 
     pub fn set_pictures(&mut self, email: &str, always: bool) {
-        let key = sender_key(email);
+        let email = email.trim().to_ascii_lowercase();
         if always {
-            self.pictures.insert(key);
+            self.safe_senders.insert(email);
         } else {
-            self.pictures.remove(&key);
+            self.safe_senders.remove(&email);
         }
     }
 
+    pub fn safe_senders(&self) -> Vec<String> {
+        self.safe_senders.iter().cloned().collect()
+    }
+
     pub fn wants_pictures(&self, email: &str) -> bool {
-        self.pictures.contains(&sender_key(email))
+        self.safe_senders.contains(&email.trim().to_ascii_lowercase())
     }
 }
 
@@ -293,9 +298,13 @@ mod tests {
         assert!(!saved.to_lowercase().contains("ann") && !saved.contains('@'));
         assert_eq!(kind(&ann, "", &serde_json::from_str(&saved).unwrap()), Place::News);
         assert_eq!(c.set_sender("ann@x.com", None), Some(Place::News));
-        c.set_pictures("Ann@X.com", true);
-        assert!(c.wants_pictures("ann@x.com") && !c.wants_pictures("bob@x.com"));
         assert!(!serde_json::to_string(&c).unwrap().contains('@'));
+        c.set_pictures("Ann@X.com", true);
+        c.set_pictures("ann@x.com ", true);
+        assert_eq!(c.safe_senders(), ["ann@x.com"]);
+        assert!(c.wants_pictures("ann@x.com") && !c.wants_pictures("bob@x.com"));
+        let read: Choices = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert!(read.wants_pictures("ann@x.com"));
         c.set_pictures("ann@x.com", false);
         assert!(!c.wants_pictures("ann@x.com"));
         assert!(serde_json::from_str::<Choices>("{\"counter\":3}").is_ok(), "files from before are still read");

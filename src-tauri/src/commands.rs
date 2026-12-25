@@ -1,6 +1,7 @@
 //! Everything the interface can ask for.
 
-use crate::state::{App, Mailbox, Previewed};
+use crate::keychain::Saved;
+use crate::state::{App, Closed, Mailbox, Previewed};
 use crate::{keychain, IMAGE_BASE};
 use futures::stream::{self, StreamExt};
 use mailcore::address::Address;
@@ -12,7 +13,7 @@ use mailcore::message::Thread;
 use mailcore::mock::MockTransport;
 use mailcore::transport::{http_client, Endpoints, GmailTransport};
 use mailcore::triage::{Choices, Home, Place};
-use mailcore::{files, files::safe_name, html, Error, Result};
+use mailcore::{files, files::safe_name, html, outlook, Error, Result};
 use mailcore::html::ImageRef;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -37,6 +38,8 @@ pub struct Account {
     send_as: Vec<Address>,
     signatures: HashMap<String, String>,
     sample: bool,
+    /// The service no longer accepts the sign-in.
+    ended: bool,
 }
 
 #[derive(Serialize)]
@@ -45,37 +48,86 @@ pub struct Status {
     has_client: bool,
     /// There is a saved sign-in, which may just have been out of reach.
     has_sign_in: bool,
+    /// Saved mailboxes that could not be opened.
+    closed: Vec<Closed>,
+    /// The address that opens first.
+    first: Option<String>,
+    outlook_id: Option<String>,
 }
 
 fn accounts(app: &App) -> Vec<Account> {
     let sample = app.sample.load(Ordering::SeqCst);
     app.mailboxes()
         .into_iter()
-        .map(|Mailbox { service, client }| Account {
+        .map(|Mailbox { service, client, ended }| Account {
             service,
             email: client.me.email.clone(),
             send_as: client.me.send_as.clone(),
             signatures: client.me.signatures.clone(),
             sample,
+            ended,
         })
         .collect()
 }
 
 async fn connect(service: &'static str, transport: impl mailcore::transport::Transport + 'static) -> Result<Mailbox> {
-    Ok(Mailbox { service, client: Arc::new(Client::connect(Box::new(transport)).await?) })
+    Ok(Mailbox { service, client: Arc::new(Client::connect(Box::new(transport)).await?), ended: false })
 }
 
-/// Forgets a sign-in that Google no longer accepts.
-fn check<T>(app: &App, result: Result<T>) -> Result<T> {
+/// Notes when the service no longer accepts a mailbox's sign-in.
+fn check<T>(app: &App, mailbox: usize, result: Result<T>) -> Result<T> {
     if let Err(Error::SignedOut(_)) = &result {
-        app.set_mailboxes(Vec::new(), false);
+        app.end_mailbox(mailbox);
     }
     result
 }
 
-async fn open_mailbox(app: &App, config: ClientConfig, refresh: String, access: Option<(String, Instant)>) -> Result<()> {
-    let transport = GmailTransport::new(config, refresh, access, Endpoints::default())?;
-    app.set_mailboxes(vec![connect("Gmail", transport).await?], false);
+async fn open_gmail(saved: &Saved, access: Option<(String, Instant)>) -> Result<Mailbox> {
+    let transport = GmailTransport::new(saved.client.clone(), saved.refresh_token.clone(), access, Endpoints::default())?;
+    connect("Gmail", transport).await
+}
+
+async fn open_saved(email: &str) -> Result<Mailbox> {
+    let saved = keychain::account(email)?.ok_or_else(|| Error::SignedOut("Please sign in again.".into()))?;
+    open_gmail(&saved, None).await
+}
+
+/// Opens every mailbox with a saved sign-in, apart from one that is `open`
+/// already. One that fails does not keep the others closed.
+async fn open_all(app: &App, open: Option<Mailbox>) -> Result<()> {
+    let is_open = |email: &str| open.as_ref().is_some_and(|m| m.client.me.email.eq_ignore_ascii_case(email));
+    let list = keychain::accounts()?;
+    let results = futures::future::join_all(list.iter().map(|email| async {
+        if is_open(email) { None } else { Some(open_saved(email).await) }
+    }))
+    .await;
+    let (mut mailboxes, mut closed, mut open) = (Vec::new(), Vec::new(), open);
+    for (email, result) in list.into_iter().zip(results) {
+        match result {
+            None => mailboxes.extend(open.take()),
+            Some(Ok(m)) => mailboxes.push(m),
+            Some(Err(error)) => closed.push(Closed { email, error }),
+        }
+    }
+    if let (true, Some(c)) = (mailboxes.is_empty(), closed.first()) {
+        return Err(c.error.clone());
+    }
+    app.set_mailboxes(mailboxes, false);
+    *app.closed.lock().unwrap() = closed;
+    Ok(())
+}
+
+/// Earlier versions kept a single sign-in without its address.
+async fn adopt_old_sign_in() -> Result<()> {
+    if let Some(saved) = keychain::old_sign_in()? {
+        let opened = open_gmail(&saved, None).await;
+        if let Err(Error::SignedOut(_)) = &opened {
+            keychain::forget_old_sign_in()?;
+        }
+        let email = opened?.client.me.email.clone();
+        keychain::save_account(&email, &saved)?;
+        keychain::forget_old_sign_in()?;
+    }
     Ok(())
 }
 
@@ -92,8 +144,12 @@ pub async fn start(app: Shared<'_>) -> Result<Status> {
     if app.mailboxes().is_empty() {
         if std::env::args().any(|a| a == "--sample") {
             open_sample_mailbox(&app).await?;
-        } else if let (Some(config), Some(refresh)) = (keychain::client()?, keychain::refresh_token()?) {
-            open_mailbox(&app, config, refresh, None).await?;
+        } else {
+            let adopted = adopt_old_sign_in().await;
+            open_all(&app, None).await?;
+            if app.mailboxes().is_empty() {
+                adopted?;
+            }
         }
     }
     status(app).await
@@ -101,10 +157,20 @@ pub async fn start(app: Shared<'_>) -> Result<Status> {
 
 #[tauri::command]
 pub async fn status(app: Shared<'_>) -> Result<Status> {
+    let saved = keychain::accounts()?;
+    let accounts = accounts(&app);
+    let first = if app.sample.load(Ordering::SeqCst) {
+        app.sample_first.lock().unwrap().clone().or(accounts.first().map(|a| a.email.clone()))
+    } else {
+        saved.first().cloned()
+    };
     Ok(Status {
-        accounts: accounts(&app),
+        accounts,
         has_client: keychain::client()?.is_some(),
-        has_sign_in: keychain::refresh_token()?.is_some(),
+        has_sign_in: !saved.is_empty() || keychain::old_sign_in()?.is_some(),
+        closed: app.closed.lock().unwrap().clone(),
+        first,
+        outlook_id: keychain::outlook_id()?,
     })
 }
 
@@ -135,19 +201,31 @@ pub async fn choose_client_file(window: WebviewWindow) -> Result<bool> {
     Ok(true)
 }
 
+/// Adds a Gmail mailbox, or signs in again to one that is there. The user does
+/// it in the browser.
 #[tauri::command]
-pub async fn sign_in(app: Shared<'_>, window: WebviewWindow) -> Result<Status> {
-    let config = keychain::client()?.ok_or_else(|| Error::invalid("Choose the client file from Google first"))?;
+pub async fn sign_in(app: Shared<'_>, window: WebviewWindow, email: Option<String>) -> Result<Status> {
+    // Signing in again needs the client that mailbox was added with.
+    let own = email.as_deref().map(keychain::account).transpose()?.flatten().map(|s| s.client);
+    let client = match own {
+        Some(c) => c,
+        None => keychain::client()?.ok_or_else(|| Error::invalid("Choose the client file from Google first"))?,
+    };
     let http = http_client()?;
     let attempt = SignIn::start(&auth::GOOGLE).await?;
-    open::that_detached(attempt.url(&config)).map_err(|e| Error::invalid(format!("Could not open the browser: {e}")))?;
+    open::that_detached(attempt.url(&client)).map_err(|e| Error::invalid(format!("Could not open the browser: {e}")))?;
     let tokens = tokio::select! {
-        tokens = attempt.finish(&http, auth::TOKEN_URL, &config, SIGN_IN_LIMIT) => tokens?,
+        tokens = attempt.finish(&http, auth::TOKEN_URL, &client, SIGN_IN_LIMIT) => tokens?,
         _ = app.stop_sign_in.notified() => return Err(Error::invalid("The sign-in was cancelled")),
     };
-    let refresh = tokens.refresh_token.expect("finish checks this");
-    open_mailbox(&app, config, refresh.clone(), Some((tokens.access_token, tokens.expires))).await?;
-    keychain::save_refresh_token(&refresh)?;
+    let saved = Saved { client, refresh_token: tokens.refresh_token.expect("finish checks this") };
+    let mailbox = open_gmail(&saved, Some((tokens.access_token, tokens.expires))).await?;
+    keychain::save_account(&mailbox.client.me.email, &saved)?;
+    if app.sample.load(Ordering::SeqCst) || app.mailboxes().iter().all(|m| m.ended) {
+        open_all(&app, Some(mailbox)).await?;
+    } else {
+        app.add_mailbox(mailbox);
+    }
     let _ = window.set_focus();
     status(app).await
 }
@@ -158,35 +236,83 @@ pub async fn cancel_sign_in(app: Shared<'_>) -> Result<()> {
     Ok(())
 }
 
+/// Tries again to open a mailbox that has a saved sign-in.
+#[tauri::command]
+pub async fn reopen(app: Shared<'_>, email: String) -> Result<Status> {
+    app.add_mailbox(open_saved(&email).await?);
+    status(app).await
+}
+
+/// Which mailbox is shown when the app starts.
+#[tauri::command]
+pub async fn open_first(app: Shared<'_>, email: String) -> Result<Status> {
+    if app.sample.load(Ordering::SeqCst) {
+        *app.sample_first.lock().unwrap() = Some(email);
+    } else {
+        keychain::put_first(&email)?;
+    }
+    status(app).await
+}
+
+/// Signs out of one mailbox; without an address, leaves the sample mailboxes.
 /// Returns a warning when Google could not be told.
 #[tauri::command]
-pub async fn sign_out(app: Shared<'_>) -> Result<Option<String>> {
+pub async fn sign_out(app: Shared<'_>, email: Option<String>) -> Result<Option<String>> {
     if !app.outbox.is_idle() {
         return Err(Error::invalid("A message is still being sent. Try again in a few seconds."));
     }
+    let sample = app.sample.load(Ordering::SeqCst);
+    let Some(email) = email else {
+        if sample {
+            app.set_mailboxes(Vec::new(), false);
+        }
+        return Ok(None);
+    };
     let mut warning = None;
-    if !app.sample.load(Ordering::SeqCst) {
-        if let Some(token) = keychain::refresh_token()? {
-            if auth::revoke(&http_client()?, &token).await.is_err() {
+    if !sample {
+        if let Some(saved) = keychain::account(&email)? {
+            if auth::revoke(&http_client()?, &saved.refresh_token).await.is_err() {
                 warning = Some(
                     "Signed out here, but Google could not be told. You can remove the app’s access at myaccount.google.com/connections.".into(),
                 );
             }
-            keychain::forget_refresh_token()?;
         }
+        keychain::forget_account(&email)?;
     }
-    app.set_mailboxes(Vec::new(), false);
+    app.remove_mailbox(&email);
+    if app.mailboxes().is_empty() {
+        app.set_mailboxes(Vec::new(), false);
+    }
     Ok(warning)
+}
+
+/// Signs in to Outlook in the browser and lists the folders, to see whether the
+/// application ID works. Keeps the ID if it does, and nothing else.
+#[tauri::command]
+pub async fn check_outlook(app: Shared<'_>, window: WebviewWindow, id: String) -> Result<Vec<String>> {
+    let config = ClientConfig::from_microsoft_id(&id)?;
+    let work = async {
+        let attempt = SignIn::start(&auth::MICROSOFT).await?;
+        open::that_detached(attempt.url(&config)).map_err(|e| Error::invalid(format!("Could not open the browser: {e}")))?;
+        outlook::check(&http_client()?, attempt, &config, SIGN_IN_LIMIT).await
+    };
+    let folders = tokio::select! {
+        result = work => result.map_err(|e| Error::invalid(outlook::explain(e)))?,
+        _ = app.stop_sign_in.notified() => return Err(Error::invalid("The sign-in was cancelled")),
+    };
+    keychain::save_outlook_id(&config.client_id)?;
+    let _ = window.set_focus();
+    Ok(folders.into_iter().map(|f| f.display_name).collect())
 }
 
 #[tauri::command]
 pub async fn list(app: Shared<'_>, mailbox: usize, view: View, search: String, page: Option<String>) -> Result<Page> {
-    check(&app, app.client(mailbox)?.list(view, &search, page).await)
+    check(&app, mailbox, app.client(mailbox)?.list(view, &search, page).await)
 }
 
 #[tauri::command]
 pub async fn peek(app: Shared<'_>, mailbox: usize, search: String, show: usize) -> Result<Peek> {
-    check(&app, app.client(mailbox)?.peek(&search, show).await)
+    check(&app, mailbox, app.client(mailbox)?.peek(&search, show).await)
 }
 
 /// Runs `work` on what the user sorted by hand, reading the file if needed.
@@ -202,7 +328,9 @@ fn with_choices<T>(app: &App, handle: &AppHandle, work: impl FnOnce(&mut Choices
 }
 
 fn change_choices<T>(app: &App, handle: &AppHandle, change: impl FnOnce(&mut Choices) -> T) -> Result<T> {
-    app.client(0)?;
+    if app.mailboxes().is_empty() {
+        return Err(Error::SignedOut("Please sign in.".into()));
+    }
     with_choices(app, handle, |choices| {
         let mut new = choices.clone();
         let before = change(&mut new);
@@ -218,7 +346,7 @@ fn change_choices<T>(app: &App, handle: &AppHandle, change: impl FnOnce(&mut Cho
 pub async fn home(app: Shared<'_>, mailbox: usize, handle: AppHandle) -> Result<Home> {
     let client = app.client(mailbox)?;
     let choices = with_choices(&app, &handle, |c| Ok(c.clone()))?;
-    check(&app, client.home(&choices).await)
+    check(&app, mailbox, client.home(&choices).await)
 }
 
 /// Says by hand whether a conversation needs a reply. Returns the earlier choice.
@@ -238,22 +366,22 @@ pub async fn sort_sender(app: Shared<'_>, handle: AppHandle, email: String, plac
 
 #[tauri::command]
 pub async fn labels(app: Shared<'_>, mailbox: usize) -> Result<Vec<Label>> {
-    check(&app, app.client(mailbox)?.labels().await)
+    check(&app, mailbox, app.client(mailbox)?.labels().await)
 }
 
 #[tauri::command]
 pub async fn set_label_color(app: Shared<'_>, mailbox: usize, id: String, color: Option<LabelColor>) -> Result<Label> {
-    check(&app, app.client(mailbox)?.set_label_color(&id, color).await)
+    check(&app, mailbox, app.client(mailbox)?.set_label_color(&id, color).await)
 }
 
 #[tauri::command]
 pub async fn create_label(app: Shared<'_>, mailbox: usize, name: String, kind: Option<LabelKind>) -> Result<Label> {
-    check(&app, app.client(mailbox)?.create_label(&name, kind.unwrap_or_default()).await)
+    check(&app, mailbox, app.client(mailbox)?.create_label(&name, kind.unwrap_or_default()).await)
 }
 
 #[tauri::command]
 pub async fn inbox_counts(app: Shared<'_>, mailbox: usize) -> Result<Counts> {
-    check(&app, app.client(mailbox)?.inbox_counts().await)
+    check(&app, mailbox, app.client(mailbox)?.inbox_counts().await)
 }
 
 /// Shows on the taskbar or Dock how much is unread, and draws attention to new
@@ -285,7 +413,7 @@ fn unread_dot() -> tauri::image::Image<'static> {
 
 #[tauri::command]
 pub async fn open_thread(app: Shared<'_>, mailbox: usize, id: String, in_trash: bool) -> Result<Thread> {
-    check(&app, app.client(mailbox)?.thread(&id, in_trash).await)
+    check(&app, mailbox, app.client(mailbox)?.thread(&id, in_trash).await)
 }
 
 #[derive(Serialize)]
@@ -323,7 +451,7 @@ fn render(app: &Arc<App>, client: &Arc<Client>, m: Arc<mailcore::message::Messag
 #[tauri::command]
 pub async fn message_body(app: Shared<'_>, handle: AppHandle, mailbox: usize, id: String, allow_images: bool) -> Result<Body> {
     let client = app.client(mailbox)?;
-    let (m, raw) = check(&app, client.body(&id).await)?;
+    let (m, raw) = check(&app, mailbox, client.body(&id).await)?;
     let always = match &m.from {
         Some(from) => with_choices(&app, &handle, |c| Ok(c.wants_pictures(&from.email)))?,
         None => false,
@@ -340,10 +468,16 @@ pub async fn sender_images(app: Shared<'_>, handle: AppHandle, email: String, al
     change_choices(&app, &handle, |c| c.set_pictures(&email, always))
 }
 
+/// Everyone whose remote images show without asking.
+#[tauri::command]
+pub async fn safe_senders(app: Shared<'_>, handle: AppHandle) -> Result<Vec<String>> {
+    with_choices(&app, &handle, |c| Ok(c.safe_senders()))
+}
+
 #[tauri::command]
 pub async fn quoted_body(app: Shared<'_>, mailbox: usize, id: String, mode: Mode) -> Result<Body> {
     let client = app.client(mailbox)?;
-    let (m, raw) = check(&app, client.quoted(mode, &id).await)?;
+    let (m, raw) = check(&app, mailbox, client.quoted(mode, &id).await)?;
     Ok(render(&app, &client, m, &raw, false))
 }
 
@@ -380,7 +514,7 @@ pub async fn act(app: Shared<'_>, mailbox: usize, action: Action, targets: Vec<T
         .await;
     let mut out = ActionResult { failed: Vec::new(), error: None };
     for (id, result) in results {
-        if let Err(e) = check(&app, result) {
+        if let Err(e) = check(&app, mailbox, result) {
             out.failed.push(id);
             out.error = Some(e);
         }
@@ -391,14 +525,14 @@ pub async fn act(app: Shared<'_>, mailbox: usize, action: Action, targets: Vec<T
 #[tauri::command]
 pub async fn save_attachment(app: Shared<'_>, mailbox: usize, window: WebviewWindow, message_id: String, part_id: String) -> Result<Option<String>> {
     let client = app.client(mailbox)?;
-    let m = check(&app, client.message(&message_id).await)?;
+    let m = check(&app, mailbox, client.message(&message_id).await)?;
     let name = m.attachments.iter().find(|a| a.part_id == part_id).map(|a| safe_name(&a.filename));
     let name = name.ok_or_else(|| Error::invalid("That attachment is no longer there"))?;
     let picked = window.dialog().file().set_parent(&window).set_file_name(&name).blocking_save_file();
     let Some(path) = picked.and_then(|p| p.into_path().ok()) else {
         return Ok(None);
     };
-    let (_, data) = check(&app, client.attachment(&message_id, &part_id).await)?;
+    let (_, data) = check(&app, mailbox, client.attachment(&message_id, &part_id).await)?;
     std::fs::write(&path, data).map_err(|e| Error::invalid(format!("Could not save the file: {e}")))?;
     mark_as_downloaded(&path);
     Ok(path.file_name().map(|n| n.to_string_lossy().into_owned()))
@@ -408,7 +542,7 @@ pub async fn save_attachment(app: Shared<'_>, mailbox: usize, window: WebviewWin
 #[tauri::command]
 pub async fn attachment_picture(app: Shared<'_>, mailbox: usize, message_id: String, part_id: String) -> Result<String> {
     let client = app.client(mailbox)?;
-    let m = check(&app, client.message(&message_id).await)?;
+    let m = check(&app, mailbox, client.message(&message_id).await)?;
     app.register_part(&client, &m, &part_id).ok_or_else(|| Error::invalid("That attachment is no longer there"))
 }
 
@@ -416,14 +550,14 @@ pub async fn attachment_picture(app: Shared<'_>, mailbox: usize, message_id: Str
 #[tauri::command]
 pub async fn save_all(app: Shared<'_>, mailbox: usize, window: WebviewWindow, message_id: String) -> Result<Option<(usize, String)>> {
     let client = app.client(mailbox)?;
-    let m = check(&app, client.message(&message_id).await)?;
+    let m = check(&app, mailbox, client.message(&message_id).await)?;
     let picked = window.dialog().file().set_parent(&window).blocking_pick_folder();
     let Some(folder) = picked.and_then(|p| p.into_path().ok()) else {
         return Ok(None);
     };
     let mut count = 0;
     for a in m.attachments.iter().filter(|a| !a.inline) {
-        let (_, data) = check(&app, client.attachment(&message_id, &a.part_id).await)?;
+        let (_, data) = check(&app, mailbox, client.attachment(&message_id, &a.part_id).await)?;
         let name = files::free_name(&safe_name(&a.filename), |n| folder.join(n).exists());
         let path = folder.join(name);
         std::fs::write(&path, data).map_err(|e| Error::invalid(format!("Saved {count}, then: {e}")))?;
@@ -440,7 +574,7 @@ const OPENED: &str = "gmail-app-opened-";
 #[tauri::command]
 pub async fn open_attachment(app: Shared<'_>, mailbox: usize, message_id: String, part_id: String) -> Result<()> {
     let client = app.client(mailbox)?;
-    let (a, data) = check(&app, client.attachment(&message_id, &part_id).await)?;
+    let (a, data) = check(&app, mailbox, client.attachment(&message_id, &part_id).await)?;
     let name = safe_name(&a.filename);
     if !files::can_open(&name) {
         return Err(Error::invalid("Save this kind of file instead of opening it from mail"));
@@ -542,19 +676,19 @@ pub async fn drop_files(app: Shared<'_>, ids: Vec<u64>) -> Result<()> {
 
 #[tauri::command]
 pub async fn template(app: Shared<'_>, mailbox: usize, mode: Mode, source_id: Option<String>) -> Result<Template> {
-    check(&app, app.client(mailbox)?.template(mode, source_id.as_deref()).await)
+    check(&app, mailbox, app.client(mailbox)?.template(mode, source_id.as_deref()).await)
 }
 
 #[tauri::command]
 pub async fn save_draft(app: Shared<'_>, mailbox: usize, draft: Draft, files: Vec<u64>, photos: Vec<u64>, draft_id: Option<String>) -> Result<SavedDraft> {
     let client = app.client(mailbox)?;
-    let message = check(&app, client.prepare(&draft, app.files(&files)?, app.photos(&photos)?, Stage::Saving).await)?;
-    check(&app, client.save_draft(message, draft_id.as_deref()).await)
+    let message = check(&app, mailbox, client.prepare(&draft, app.files(&files)?, app.photos(&photos)?, Stage::Saving).await)?;
+    check(&app, mailbox, client.save_draft(message, draft_id.as_deref()).await)
 }
 
 #[tauri::command]
 pub async fn delete_draft(app: Shared<'_>, mailbox: usize, draft_id: String) -> Result<()> {
-    check(&app, app.client(mailbox)?.delete_draft(&draft_id).await)
+    check(&app, mailbox, app.client(mailbox)?.delete_draft(&draft_id).await)
 }
 
 /// A draft from Gmail as the compose box needs it.
@@ -576,7 +710,7 @@ pub struct Continued {
 #[tauri::command]
 pub async fn open_draft(app: Shared<'_>, mailbox: usize, message_id: String) -> Result<Continued> {
     let client = app.client(mailbox)?;
-    let d = check(&app, client.open_draft(&message_id).await)?;
+    let d = check(&app, mailbox, client.open_draft(&message_id).await)?;
     let mut addresses = HashMap::new();
     let mut photos = Vec::new();
     for p in d.photos {
@@ -646,10 +780,10 @@ pub struct Preview {
 #[tauri::command]
 pub async fn preview(app: Shared<'_>, mailbox: usize, draft: Draft, files: Vec<u64>, photos: Vec<u64>) -> Result<Preview> {
     let client = app.client(mailbox)?;
-    let message = check(&app, client.prepare(&draft, app.files(&files)?, app.photos(&photos)?, Stage::Sending).await)?;
+    let message = check(&app, mailbox, client.prepare(&draft, app.files(&files)?, app.photos(&photos)?, Stage::Sending).await)?;
     let m = mailcore::message::parse_raw(&message.raw);
     let id = app.next();
-    *app.previewed.lock().unwrap() = Some(Previewed { id, client, message });
+    *app.previewed.lock().unwrap() = Some(Previewed { id, mailbox, client, message });
     Ok(Preview {
         id,
         from: m.from,
@@ -667,14 +801,14 @@ pub async fn preview(app: Shared<'_>, mailbox: usize, draft: Draft, files: Vec<u
 pub async fn send(app: Shared<'_>, handle: AppHandle, id: u64, draft_id: Option<String>) -> Result<Held> {
     // Taken out, so that one preview sends once.
     let ready = app.previewed.lock().unwrap().take_if(|p| p.id == id);
-    let Previewed { client, message, .. } =
+    let Previewed { mailbox, client, message, .. } =
         ready.ok_or_else(|| Error::invalid("Not sent: this message has to be checked again first."))?;
     let id = app.outbox.hold(message);
     let app = app.inner().clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(UNDO_SECONDS)).await;
         let Some(message) = app.outbox.take(id) else { return };
-        let error = check(&app, client.send(message).await).err();
+        let error = check(&app, mailbox, client.send(message).await).err();
         if let (None, Some(draft_id)) = (&error, draft_id) {
             // The message is out; a draft left behind is only untidy.
             let _ = client.delete_draft(&draft_id).await;

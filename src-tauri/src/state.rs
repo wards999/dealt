@@ -23,16 +23,30 @@ const KEEP_IMAGES: usize = 5000;
 pub struct Mailbox {
     pub service: &'static str,
     pub client: Arc<Client>,
+    /// The service no longer accepts the sign-in. It keeps its place, so that
+    /// the numbers of the others stay right.
+    pub ended: bool,
+}
+
+/// A mailbox with a saved sign-in that could not be opened.
+#[derive(Clone, serde::Serialize)]
+pub struct Closed {
+    pub email: String,
+    pub error: Error,
 }
 
 pub struct Previewed {
     pub id: u64,
+    pub mailbox: usize,
     pub client: Arc<Client>,
     pub message: Outgoing,
 }
 
 pub struct App {
     mailboxes: Mutex<Vec<Mailbox>>,
+    pub closed: Mutex<Vec<Closed>>,
+    /// Which sample mailbox was chosen to open first. Real ones are in the keychain.
+    pub sample_first: Mutex<Option<String>>,
     /// The built-in sample mailboxes are open instead of a real one.
     pub sample: AtomicBool,
     pub outbox: Outbox,
@@ -63,6 +77,8 @@ impl App {
     pub fn new() -> Result<Self> {
         Ok(App {
             mailboxes: Mutex::default(),
+            closed: Mutex::default(),
+            sample_first: Mutex::default(),
             sample: AtomicBool::new(false),
             outbox: Outbox::default(),
             previewed: Mutex::default(),
@@ -85,6 +101,7 @@ impl App {
     pub fn client(&self, mailbox: usize) -> Result<Arc<Client>> {
         let all = self.mailboxes.lock().unwrap();
         all.get(mailbox)
+            .filter(|m| !m.ended)
             .map(|m| m.client.clone())
             .ok_or_else(|| Error::SignedOut("Please sign in.".into()))
     }
@@ -92,10 +109,42 @@ impl App {
     pub fn set_mailboxes(&self, mailboxes: Vec<Mailbox>, sample: bool) {
         *self.mailboxes.lock().unwrap() = mailboxes;
         self.sample.store(sample, Ordering::SeqCst);
+        self.closed.lock().unwrap().clear();
+        *self.sample_first.lock().unwrap() = None;
         *self.choices.lock().unwrap() = None;
         *self.previewed.lock().unwrap() = None;
         self.images.lock().unwrap().clear();
         self.files.lock().unwrap().clear();
+    }
+
+    /// Adds a mailbox at the end, or puts it back in its old place.
+    pub fn add_mailbox(&self, new: Mailbox) {
+        let email = new.client.me.email.clone();
+        self.closed.lock().unwrap().retain(|c| !c.email.eq_ignore_ascii_case(&email));
+        let mut all = self.mailboxes.lock().unwrap();
+        // With none left the interface has started over, and so do the numbers.
+        if all.iter().all(|m| m.ended) {
+            all.clear();
+        }
+        match all.iter_mut().find(|m| m.client.me.email.eq_ignore_ascii_case(&email)) {
+            Some(old) => *old = new,
+            None => all.push(new),
+        }
+    }
+
+    /// The numbers of those after it change: the interface has to start over.
+    pub fn remove_mailbox(&self, email: &str) {
+        self.closed.lock().unwrap().retain(|c| !c.email.eq_ignore_ascii_case(email));
+        self.mailboxes.lock().unwrap().retain(|m| !m.client.me.email.eq_ignore_ascii_case(email));
+        *self.previewed.lock().unwrap() = None;
+        self.images.lock().unwrap().clear();
+        self.files.lock().unwrap().clear();
+    }
+
+    pub fn end_mailbox(&self, mailbox: usize) {
+        if let Some(m) = self.mailboxes.lock().unwrap().get_mut(mailbox) {
+            m.ended = true;
+        }
     }
 
     pub fn next(&self) -> u64 {
@@ -170,5 +219,39 @@ impl App {
 
     pub fn drop_files(&self, ids: &[u64]) {
         self.files.lock().unwrap().retain(|id, _| !ids.contains(id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mailcore::mock::MockTransport;
+
+    fn open(transport: MockTransport) -> Mailbox {
+        let client = tauri::async_runtime::block_on(Client::connect(Box::new(transport))).unwrap();
+        Mailbox { service: "x", client: Arc::new(client), ended: false }
+    }
+
+    #[test]
+    fn mailboxes_keep_their_numbers() {
+        let app = App::new().unwrap();
+        let emails = || app.mailboxes().iter().map(|m| m.client.me.email.clone()).collect::<Vec<_>>();
+        app.add_mailbox(open(MockTransport::new()));
+        app.add_mailbox(open(MockTransport::outlook()));
+        let both = emails();
+        assert!(both.len() == 2 && both[0] != both[1]);
+
+        app.end_mailbox(0);
+        assert!(app.client(0).is_err() && app.client(1).is_ok(), "one ending leaves the other alone");
+        app.add_mailbox(open(MockTransport::new()));
+        assert!(emails() == both && app.client(0).is_ok(), "signing in again puts it back in its place");
+
+        app.remove_mailbox(&both[0].to_uppercase());
+        assert_eq!(emails(), both[1..]);
+        app.end_mailbox(0);
+        app.add_mailbox(open(MockTransport::new()));
+        assert_eq!(emails(), both[..1], "after all have ended it starts over");
+        app.end_mailbox(7);
+        assert!(app.client(7).is_err());
     }
 }

@@ -1,5 +1,6 @@
 //! Outlook mail, through Microsoft Graph. So far only what the sign-in check needs.
 
+use crate::auth::{refresh, ClientConfig, SignIn, MICROSOFT, MICROSOFT_TOKEN_URL};
 use crate::transport::network;
 use crate::{Error, Result};
 use serde::Deserialize;
@@ -15,6 +16,24 @@ pub struct Folder {
     pub total_item_count: u64,
     #[serde(default)]
     pub unread_item_count: u64,
+}
+
+/// Finishes a sign-in, renews it once and lists the folders: everything that has
+/// to work before mail can be read. Reads no mail.
+pub async fn check(http: &reqwest::Client, attempt: SignIn, config: &ClientConfig, limit: Duration) -> Result<Vec<Folder>> {
+    let tokens = attempt.finish(http, MICROSOFT_TOKEN_URL, config, limit).await?;
+    let lasting = tokens.refresh_token.expect("finish checks this");
+    let again = refresh(&MICROSOFT, http, MICROSOFT_TOKEN_URL, config, &lasting).await?;
+    folders(http, API, &again.access_token).await
+}
+
+/// The general errors speak of Google; these are about Microsoft.
+pub fn explain(e: Error) -> String {
+    match e {
+        Error::Network(m) => format!("Could not reach Microsoft ({m})"),
+        Error::Api(m) => format!("Microsoft refused: {m}"),
+        other => other.to_string(),
+    }
 }
 
 /// The top folders, at most the first hundred.

@@ -42,13 +42,17 @@ Do not create a client secret. A desktop app does not use one.
 
 ## 4. Check it
 
+In the app: **Settings**, **Add Outlook**, paste the ID and press **Check it**. Or in a
+terminal:
+
 ```
 build-windows run -p mailcore --example outlook_check -- <application ID>
 ```
 
 Your browser opens. Sign in there and accept. The check then lists your folder names
 and how many mails each holds. It can see who mail is from and its subject, but asks
-only for the folder list. It cannot change or send anything, and saves nothing.
+only for the folder list. It cannot change or send anything. The app keeps the ID if it
+works; the terminal command saves nothing.
 
 | What you see | What to do |
 | --- | --- |

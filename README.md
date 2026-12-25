@@ -29,7 +29,8 @@ automatic mail carry. It will sometimes be wrong. **No reply needed** takes a
 conversation off the list until a new message arrives, and **Sort…** moves a
 conversation or everything from one sender. Those choices are kept in
 `sorting.json` in the settings folder, as Gmail's own IDs and hashed senders,
-without addresses or mail text. **Inbox** still shows everything unsorted.
+without mail text. Only your **safe senders**, whose pictures always show, are kept there
+by address, so that Settings can list them. **Inbox** still shows everything unsorted.
 
 **Move to…** (`v`) puts a label on and takes the mail out of the inbox, and out of the
 label you are looking at. **Label…** (`l`) only changes the labels.
@@ -95,7 +96,10 @@ differ slightly.
 5. If you are asked which permissions (scopes) the app uses, add
    `https://www.googleapis.com/auth/gmail.modify`.
 
-Then start the app, choose the JSON file, and sign in. Tick the Gmail permission
+Then start the app, choose the JSON file, and sign in. More mailboxes can be added
+under **Accounts** in Settings, where you also sign out of one, sign in again and
+choose which one opens first. Each keeps its own client, so a second Gmail account
+can have its own Personal one. Tick the Gmail permission
 if Google shows a tick box. After that you can delete the JSON file; do not put it
 in this folder or share it.
 
@@ -107,7 +111,7 @@ in this folder or share it.
 | External, *In production* | No 7-day limit | "Unverified app", click through once per account | Up to 100 |
 | External, *Testing* | **7 days**, then sign in again | Yes | Listed test users |
 
-The choice is permanent for a project. To use several accounts later, make a
+The choice is permanent for a project. To use several accounts with one client, make a
 second project with user type External and press **Publish app**; do not leave it
 in Testing. If you sign in during Testing and publish afterwards, sign in again,
 because the old sign-in keeps its 7-day limit.

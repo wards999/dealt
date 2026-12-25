@@ -118,7 +118,7 @@ export function drawCalendar(use) {
   };
   return [
     h("li", { class: "span" }, h("h2", {}, calendar.last ? span.formatRange(days[0], days.at(-1)) : "Last 7 days"),
-      use.services.length ? h("div", { class: "scope", role: "group", "aria-label": "Which mailbox" }, box(null, "Both"), ...use.services.map((name, i) => box(i, name))) : null,
+      use.services.length ? h("div", { class: "scope", role: "group", "aria-label": "Which mailbox" }, box(null, use.services.length > 2 ? "All" : "Both"), ...use.services.map((name, i) => box(i, name))) : null,
       h("div", { class: "scope", role: "group", "aria-label": "Which mail" }, scope("all", "All mail"), scope("inbox", "Inbox")),
       h("div", { class: "turns" }, turn("Previous 7 days", "previous", -1),
         h("button", { type: "button", title: "Today (t)", disabled: !calendar.last, onclick: () => { showToday(); use.reload(); } }, "Today"), turn("Next 7 days", "next", 1))),
