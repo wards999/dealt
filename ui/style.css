@@ -1,21 +1,49 @@
 /* Color belongs to people and to what can be done with a mail; the rest is ink on a neutral ground. */
 @property --who { syntax: "<color>"; inherits: true; initial-value: #5b7cff; }
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --bg: #e8eaef; --panel: #fff; --line: #0f111617; --text: #0f1116; --quiet: #5a5f6d;
   --accent: #0f1116; --on-accent: #fff; --hover: #f1f2f6; --active: #e2e5ec; --error: #b3261e; --star: #b57a00; --link: #1f4fe0;
   --ink: #14110f; --glow: 26%;
   --display: "Segoe UI Variable Display", "SF Pro Display", -apple-system, system-ui, sans-serif;
   --spring: cubic-bezier(.2, .9, .25, 1);
-  font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif;
+  --body: "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif;
+  font: 14px/1.5 var(--body);
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #08090c; --panel: #14161b; --line: #ffffff17; --text: #f3f4f7; --quiet: #9a9fac;
-    --accent: #f3f4f7; --on-accent: #0f1116; --hover: #1d2027; --active: #282c36; --error: #ff9a8f; --star: #ffc145; --link: #93b3ff;
-    --glow: 22%;
+/* Set by settings.js, which knows whether to follow the computer. */
+:root[data-dark] {
+  color-scheme: dark;
+  --bg: #08090c; --panel: #14161b; --line: #ffffff17; --text: #f3f4f7; --quiet: #9a9fac;
+  --accent: #f3f4f7; --on-accent: #0f1116; --hover: #1d2027; --active: #282c36; --error: #ff9a8f; --star: #ffc145; --link: #93b3ff;
+  --glow: 22%;
+}
+/* Until then. */
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) { --bg: #08090c; } }
+/* Themes are the same grays with a hue. The small pictures in Settings use them too. */
+[data-theme=sand] { --hue: 75; }
+[data-theme=forest] { --hue: 155; }
+[data-theme=ocean] { --hue: 235; }
+[data-theme=lavender] { --hue: 295; }
+[data-theme=berry] { --hue: 5; }
+:is([data-theme=sand], [data-theme=forest], [data-theme=ocean], [data-theme=lavender], [data-theme=berry]) {
+  --bg: oklch(.925 .03 var(--hue)); --panel: oklch(.99 .006 var(--hue)); --hover: oklch(.955 .018 var(--hue)); --active: oklch(.905 .035 var(--hue));
+  --text: oklch(.2 .03 var(--hue)); --quiet: oklch(.46 .035 var(--hue)); --accent: oklch(.38 .1 var(--hue)); --on-accent: #fff;
+}
+[data-theme=standard] { --bg: #e8eaef; --panel: #fff; --active: #e2e5ec; --accent: #0f1116; --on-accent: #fff; }
+[data-theme=contrast] { --bg: #fff; --panel: #fff; --line: #000; --text: #000; --quiet: #333; --hover: #e6e6e6; --active: #d4d4d4; --accent: #000; --on-accent: #fff; }
+:is([data-dark], [data-dark] *) {
+  &:is([data-theme=sand], [data-theme=forest], [data-theme=ocean], [data-theme=lavender], [data-theme=berry]) {
+    --bg: oklch(.16 .025 var(--hue)); --panel: oklch(.215 .028 var(--hue)); --hover: oklch(.265 .032 var(--hue)); --active: oklch(.325 .04 var(--hue));
+    --text: oklch(.96 .012 var(--hue)); --quiet: oklch(.74 .035 var(--hue)); --accent: oklch(.85 .09 var(--hue)); --on-accent: oklch(.2 .03 var(--hue));
   }
+  &[data-theme=standard] { --bg: #08090c; --panel: #14161b; --active: #282c36; --accent: #f3f4f7; --on-accent: #0f1116; }
+  &[data-theme=contrast] { --bg: #000; --panel: #000; --line: #fff; --text: #fff; --quiet: #ddd; --hover: #2b2b2b; --active: #3d3d3d; --accent: #fff; --on-accent: #000; }
 }
+[data-theme=contrast] :is(.message, #list-pane, #thread .bar, .tile, .group, .day) { outline: 1px solid var(--line); outline-offset: -1px; }
+[data-theme=contrast] :is(.places button[aria-current], .scope button[aria-pressed=true]) { box-shadow: inset 0 0 0 2px var(--text); }
+[data-theme][data-glow=off] { --glow: 0%; }
+[data-motion=off] :is(*, ::before, ::after, ::backdrop) { animation: none !important; transition: none !important; }
+
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; height: 100vh; overflow: hidden; background: var(--bg); color: var(--text); }
@@ -60,6 +88,9 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: roun
 .places svg { flex: none; order: -1; width: 17px; height: 17px; }
 #views button span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #views .count { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+/* Whatever the window's height, Settings and the account stay in sight. */
+#views { flex: 0 1 auto; min-height: 76px; overflow-y: auto; }
+#boxes, #compose-button, #account { flex: none; }
 #labels { border-top: 1px solid var(--line); padding-top: 12px; overflow-y: auto; min-height: 60px; }
 #labels button { justify-content: flex-start; }
 #labels li { position: relative; }
@@ -84,7 +115,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: roun
 #send-check dt { color: var(--quiet); }
 #send-check dd { margin: 0; overflow-wrap: anywhere; }
 #parked button { flex: none; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#account { margin-top: auto; padding-left: 12px; font-size: 12px; color: var(--quiet); display: flex; flex-direction: column; align-items: flex-start; gap: 4px; overflow-wrap: anywhere; }
+#account { padding-left: 12px; font-size: 12px; color: var(--quiet); display: flex; flex-direction: column; align-items: flex-start; gap: 4px; overflow-wrap: anywhere; }
 #sample-badge { font-weight: 600; color: var(--text); }
 
 /* The see-through border keeps the column's full width for the dividers. */
@@ -357,7 +388,7 @@ button.colored { display: flex; align-items: center; gap: 8px; padding: 4px 14px
 .mail { background: #fff; border-radius: 16px; padding: 8px; }
 .mail iframe { display: block; width: 100%; height: 40px; border: 0; background: #fff; }
 .plain-mail { background: none; padding: 0 0 0 46px; }
-.plain-mail iframe { background: none; color-scheme: light dark; }
+.plain-mail iframe { background: none; }
 .dots { padding: 0 10px; line-height: 1.4; margin-top: 8px; }
 .files { display: flex; flex-wrap: wrap; gap: 8px; }
 .files:not(:empty) { margin-top: 12px; }
@@ -423,6 +454,90 @@ button.colored { display: flex; align-items: center; gap: 8px; padding: 4px 14px
 .thumb svg { width: 20px; color: var(--quiet); }
 .dropping #compose, .dropping:has(#compose[hidden]) #app { outline: 3px dashed var(--accent); outline-offset: -8px; }
 .dropping iframe { pointer-events: none; }
+
+/* ---------- Settings ---------- */
+
+/* At the side and without a veil, so that every change shows in the mail. */
+#settings { width: min(460px, calc(100vw - 20px)); height: calc(100vh - 20px); max-height: none; margin: 10px 10px 10px auto; padding: 0; box-shadow: 0 0 0 1px var(--line), 0 24px 80px #0007; }
+#settings[open] { display: flex; flex-direction: column; animation-name: rise; }
+#settings::backdrop { background: none; backdrop-filter: none; }
+#settings header { display: flex; align-items: center; justify-content: space-between; padding: 20px 24px 12px 26px; }
+#settings h2 { margin: 0; font-size: 32px; }
+#settings .sections { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 24px 26px 26px; display: flex; flex-direction: column; align-items: flex-start; gap: 22px; }
+#settings section { width: 100%; }
+#settings h3 { font-size: 14px; font-weight: 650; margin: 0 0 8px; }
+#settings section p { margin: -6px 0 8px; font-size: 13px; }
+.options { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.options button[aria-pressed=true]:not(.swatch) { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.options .swatch { width: 32px; }
+.accents label { position: relative; display: flex; align-items: center; gap: 8px; padding: 4px 14px 4px 5px; border: 1px solid var(--line); border-radius: 99px; cursor: pointer; }
+.accents label.chosen { outline: 2px solid var(--text); outline-offset: 2px; }
+.accents input { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
+.accents input::-webkit-color-swatch-wrapper { padding: 0; }
+.accents input::-webkit-color-swatch { border: 0; border-radius: 50%; }
+.options.themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); width: 100%; }
+.themes button { border-radius: 18px; padding: 6px 6px 8px; font-size: 12px; font-weight: 600; }
+.theme-picture { display: flex; flex-direction: column; gap: 5px; height: 54px; margin-bottom: 6px; padding: 9px; border-radius: 13px; background: var(--bg); box-shadow: inset 0 0 0 1px #8885; }
+.theme-picture i { height: 9px; border-radius: 9px; background: var(--panel); }
+.theme-picture i:first-child { width: 45%; background: var(--accent); }
+.theme-picture i:last-child { width: 75%; background: var(--active); }
+#open-settings { flex: none; margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 7px 12px; border: 0; border-radius: 12px; background: none; text-align: left; }
+#open-settings:hover { background: color-mix(in srgb, var(--text) 7%, transparent); }
+#open-settings svg { width: 17px; height: 17px; }
+
+[data-buttons=plain] svg[data-icon] { --tint: transparent; }
+[data-buttons=plain] :is(.quick, .bar, .do, .colored, #palette li) svg { color: inherit; }
+[data-preview=off] .row .snippet { display: none; }
+
+[data-density=compact] {
+  #sidebar { gap: 9px; }
+  #compose-button { padding: 9px; }
+  .places button { padding: 3px 12px; }
+  #search { padding: 7px 16px; }
+  #search-form { padding: 8px 10px; }
+  #list-head h2 { font-size: 24px; }
+  .row { grid-template-columns: 28px 20px minmax(0, 1fr) auto; margin-bottom: 0; padding: 4px 12px 4px 10px; border-radius: 13px; line-height: 1.38; }
+  .row .avatar { width: 28px; height: 28px; font-size: 10px; margin-top: 2px; }
+  .row input { margin-top: 7px; }
+  .row .tags { margin-top: 2px; }
+  .home { gap: 8px; }
+  .home h2 { margin-top: 16px; }
+  .home .heading:first-child h2 { font-size: clamp(30px, 6cqi, 60px); margin: 8px 2px 10px; }
+  .starts button { padding: 9px 18px; }
+  .tile { padding: 14px; border-radius: 22px; min-height: 0; }
+  .tile .ask { margin: 10px 0 12px; font-size: 18px; }
+  .tile .answer { padding: 7px 16px; }
+  .chip { padding: 2px 8px 2px 4px; }
+  #thread .bar .tool { padding: 3px 7px; gap: 2px; }
+  #thread .bar .tool svg { width: 26px; height: 26px; padding: 5px; }
+  .hero { padding: 16px 20px; border-radius: 24px; }
+  .hero h2 { font-size: clamp(22px, 2.4vw, 36px); }
+  .message { margin-bottom: 5px; border-radius: 20px; }
+  .message > button.head { padding: 8px 14px; }
+  .message .content { padding: 0 14px 12px; }
+  #dock-bar button { padding: 9px 16px; }
+  .do { padding: 7px 10px; }
+}
+[data-density=roomy] {
+  .places button { padding: 11px 14px; }
+  .row { margin-bottom: 5px; padding: 17px 16px 17px 14px; line-height: 1.65; }
+  .home { gap: 18px; }
+  .tile { padding: 26px; }
+  .chip { padding: 9px 10px 9px 8px; }
+  #thread .bar .tool { padding: 10px 9px; }
+  .hero { padding: 38px 34px 34px; }
+  .message { margin-bottom: 14px; }
+  .message > button.head { padding: 20px 24px; }
+  .message .content { padding: 0 24px 26px; }
+  #dock-bar button { padding: 18px 24px; }
+}
+
+/* Largest size in a small window. Labels can still be reached with Ctrl+K. */
+@media (max-height: 400px) {
+  #sidebar { gap: 5px; padding-top: 10px; }
+  #views { min-height: 40px; }
+  #labels { display: none; }
+}
 
 /* ---------- Boxes on top ---------- */
 

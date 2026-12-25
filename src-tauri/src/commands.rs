@@ -723,3 +723,32 @@ pub async fn load_layout(handle: AppHandle) -> Result<Layout> {
 pub async fn save_layout(handle: AppHandle, layout: Layout) -> Result<()> {
     write_config(&handle, "layout.json", &layout)
 }
+
+/// How the app looks, by setting. The interface knows what each may be and
+/// ignores anything else.
+type Look = HashMap<String, String>;
+
+#[tauri::command]
+pub async fn load_look(handle: AppHandle) -> Result<Look> {
+    let text = std::fs::read_to_string(config_file(&handle, "look.json")?).unwrap_or_default();
+    Ok(serde_json::from_str(&text).unwrap_or_default())
+}
+
+#[tauri::command]
+pub async fn save_look(handle: AppHandle, look: Look) -> Result<()> {
+    write_config(&handle, "look.json", &look)
+}
+
+/// The part of the look that belongs to the window: its title bar, and the size
+/// of everything in it.
+#[tauri::command]
+pub async fn apply_look(window: WebviewWindow, mode: String, zoom: f64) -> Result<()> {
+    let theme = match mode.as_str() {
+        "light" => Some(tauri::Theme::Light),
+        "dark" => Some(tauri::Theme::Dark),
+        _ => None,
+    };
+    let failed = |e: tauri::Error| Error::invalid(format!("Could not change the look: {e}"));
+    window.set_theme(theme).map_err(failed)?;
+    window.set_zoom(zoom.clamp(0.5, 2.0)).map_err(failed)
+}

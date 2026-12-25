@@ -7,6 +7,7 @@ import { calendar, dayName, drawCalendar, loadDays, onSomeDay, searchFor, showTo
 import { markPlaces, setUpDragging } from "./drag.js";
 import { dropWork, labelNow, moveNow, setUpWork, startWork, workChanged, workKey, working } from "./work.js";
 import { setUpLayout } from "./layout.js";
+import { openSettings, matchLook, setUpSettings } from "./settings.js";
 
 const VIEWS = { home: "Home", calendar: "Week", inbox: "Inbox", starred: "Starred", sent: "Sent", drafts: "Drafts", all: "All mail", spam: "Spam", trash: "Trash" };
 const REFRESH_SECONDS = 30;
@@ -1058,7 +1059,7 @@ function drawDock() {
 async function morph(id, change) {
   const tile = () => $("threads").querySelector(`.tile[data-id="${CSS.escape(id)}"]`);
   const opening = !$("app").classList.contains("reading");
-  if (!atHome() || working() || !document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return change();
+  if (!atHome() || working() || !document.startViewTransition || document.documentElement.dataset.motion === "off" || matchMedia("(prefers-reduced-motion: reduce)").matches) return change();
   if (opening && tile()) tile().style.viewTransitionName = "focus";
   const transition = document.startViewTransition(() => {
     change();
@@ -1281,9 +1282,9 @@ function asPlain(doc, mail) {
   if (doc.body.querySelector("table, img, font, style, [bgcolor], [style*=color], [style*=background]")) return;
   mail.classList.add("plain-mail");
   const root = doc.documentElement;
-  root.style.colorScheme = "light dark";
   root.style.background = "transparent";
   root.style.color = "canvastext";
+  matchLook(doc);
   for (const a of doc.links) a.style.color = "linktext";
 }
 
@@ -1313,7 +1314,7 @@ async function saveFile(m, a, from = {}) {
 const HELP = [["Ctrl+K", "Do anything"], ["w", "Work through this list"], ["1 to 9, ← / →", "While doing that: label, previous / next mail"], ["j / k", "Next / previous"], ["o or Enter", "Open"], ["u or Esc", "Back to list"], ["x", "Select"], ["d", "No reply needed"],
   ["e", "Archive"], ["#", "Trash"], ["s", "Star"], ["l", "Label"], ["v", "Move to a label"], ["z", "Undo"], ["Shift+I / Shift+U", "Mark read / unread"], ["c", "Compose"],
   ["r / a / f", "Reply / all / forward"], ["Ctrl+Enter", "Check and send"], ["/", "Search"], ["g then h, w, i, s, t, d, a", "Home, week, inbox, starred, sent, drafts, all"], ["← / →, t", "In the week: other days, today"],
-  ["Ctrl+R", "Refresh"], ["?", "This list"]];
+  ["Ctrl+R", "Refresh"], ["Ctrl+,", "Settings"], ["?", "This list"]];
 
 function showHelp() {
   $("help").replaceChildren(h("h2", {}, "Keyboard shortcuts"),
@@ -1352,6 +1353,7 @@ function showPalette() {
     ...(labels ?? []).map((l) => ({ name: l.name, hint: l.kind[0].toUpperCase() + l.kind.slice(1), picture: () => dot(l), run: () => { here(); go(`label:${l.id}`); } })),
     ...threads.map((t) => ({ name: t.subject || "(no subject)", hint: personOf(t).name, picture: () => avatar(personOf(t).name, personOf(t).key), run: () => openThread(t) })),
     { name: "Refresh", hint: "Ctrl+R", picture: picture("refresh"), run: () => refresh() },
+    { name: "Settings", hint: "Ctrl+,", picture: picture("settings"), run: openSettings },
     { name: "Keyboard shortcuts", hint: "?", picture: picture("all"), run: showHelp },
   ], (text) => ({ name: `Search mail for “${text}”`, picture: picture("search"), run: () => { here(); go(view, text); } }));
 }
@@ -1366,6 +1368,10 @@ function keys(e) {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" && !e.target.closest?.("#compose")) {
     e.preventDefault();
     return working() ? undefined : showPalette();
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key === ",") {
+    e.preventDefault();
+    return openSettings();
   }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   // By name, not by class: a key press in a mail frame comes from another document.
@@ -1449,6 +1455,7 @@ setUpCompose({
   afterSend: () => refresh(true, true), afterSave: () => { if (view === "drafts" && !search) refresh(true); },
 });
 setUpLayout();
+$("open-settings").prepend(icon("settings"));
 setUpDragging({
   dropOn,
   // A ticked conversation brings the other ticked ones along.
@@ -1471,4 +1478,6 @@ setUpWork({
 });
 setInterval(check, REFRESH_SECONDS * 1000);
 addEventListener("focus", () => { if (Date.now() - watched > 10000) check(); });
+// First, so that the app does not open in the wrong colors.
+await setUpSettings();
 enter("start");

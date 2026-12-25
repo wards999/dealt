@@ -67,6 +67,9 @@ fn main() {
             commands::finish_closing,
             commands::load_layout,
             commands::save_layout,
+            commands::load_look,
+            commands::save_look,
+            commands::apply_look,
         ])
         .setup(|tauri| {
             let handle = tauri.handle().clone();
