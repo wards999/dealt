@@ -204,13 +204,14 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: roun
 #app.working :is(#sidebar, #list-pane, #dock-bar) { display: none; }
 #app.working #thread-pane { display: flex !important; }
 .working #thread, .working #dock, .working #deck, .working #work-top { width: min(940px, 100%); margin: 0 auto; }
-.working #dock { padding-bottom: 6px; }
+.working #dock { padding-bottom: 16px; }
 .working #dock:not(:has(#compose)) { display: none; }
 .working #thread .bar { display: none; }
 .working .hero { padding-top: 26px; }
 .working #thread { overflow-x: hidden; }
-/* Away from the buttons. */
-body:has(.working) #toasts { top: 14px; bottom: auto; left: 50%; translate: -50% 0; width: min(420px, 60vw); }
+/* In the free middle of the top line; clicks go through to what is under it. */
+body:has(.working) #toasts { top: 10px; bottom: auto; left: 50%; translate: -50% 0; width: min(560px, 60vw); pointer-events: none; }
+.working ~ #toasts button { pointer-events: auto; }
 .working #thread.arrive > * { animation: deal .38s var(--spring) backwards; }
 .working #work-top { position: relative; display: flex; align-items: center; gap: 14px; padding: 14px 24px 18px 12px; }
 #work-top .left b { font: 640 24px/1 var(--display); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
@@ -220,16 +221,19 @@ body:has(.working) #toasts { top: 14px; bottom: auto; left: 50%; translate: -50%
 #work-top .avatar { width: 24px; height: 24px; font-size: 9px; }
 #work-top .progress { position: absolute; left: 12px; right: 24px; bottom: 5px; height: 5px; border-radius: 9px; background: var(--active); overflow: hidden; }
 #work-top .progress::after { content: ""; position: absolute; inset: 0; border-radius: 9px; background: var(--who); transform-origin: left; transform: scaleX(var(--done)); }
-.working #deck:not([hidden]) { display: flex; flex-direction: column; gap: 8px; padding: 8px 24px 16px 12px; }
-.alike { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 6px 6px 18px; border-radius: 99px; background: color-mix(in srgb, var(--who) 26%, var(--panel)); }
-.alike span { flex: 1; min-width: 160px; font-weight: 600; }
+.working #deck:not([hidden]) { display: flex; flex-direction: column; gap: 8px; padding: 0 24px 6px 12px; }
+.alike { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
+.alike span { font-weight: 600; margin-right: 6px; }
+.alike button { background: var(--ink); color: #fff; border: 0; }
+.alike button:hover { background: #000; }
+.alike :focus-visible { outline-color: var(--ink); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips button { display: flex; align-items: center; gap: 8px; max-width: 220px; padding: 7px 10px 7px 13px; }
 .chips span:not(.dot) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chips button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
 #deck kbd { font-size: 11px; background: color-mix(in srgb, currentColor 13%, transparent); }
 .dos { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
-.do { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 17px 10px; border-radius: 22px; font-size: 16px; font-weight: 650; }
+.do { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 12px 10px; border-radius: 20px; font-size: 16px; font-weight: 650; }
 .do svg { width: 20px; height: 20px; }
 .do.keep { background: var(--accent); color: var(--on-accent); }
 .do.keep:hover { background: color-mix(in srgb, var(--accent) 84%, var(--panel)); }

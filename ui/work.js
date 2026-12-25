@@ -218,16 +218,19 @@ function draw() {
   const chips = w.chips.map((id) => use.labels()?.find((l) => l.id === id));
   const everyone = (name, kind) => h("button", { type: "button", onclick: () => decide(kind, [w.now, ...same]) }, name);
   $("deck").replaceChildren(
-    same.length ? h("div", { class: "alike" }, h("span", {}, `${same.length} more from ${person.name}`),
-      t.in_inbox ? everyone(`Archive all ${same.length + 1}`, "archive") : null, everyone(`Delete all ${same.length + 1}`, "trash")) : "",
-    h("div", { class: "chips" }, ...chips.map((l, i) => l && h("button", { type: "button", "aria-pressed": String(t.labels.includes(l.id)), title: `${l.name} (${i + 1})`,
-      onclick: () => toggleLabel(l.id) }, use.dot(l), h("span", {}, l.name), h("kbd", {}, String(i + 1)))),
-    h("button", { type: "button", onclick: use.chooseLabels, title: "All labels, or a new one (l)" }, "More labels", h("kbd", {}, "L"))),
+    // The buttons come first, so that they are in the same place for every mail.
     h("div", { class: "dos" },
       big("Delete", "trash", "Del", () => decide("trash")),
       t.in_inbox ? big("Archive", "archive", "E", () => decide("archive")) : use.inSpam() ? big("Not spam", "inbox", "E", () => decide("move_to_inbox")) : "",
       big("Reply", "sent", "R", use.reply),
-      big("Keep", "next", "→", () => decide("keep"), "keep")));
+      big("Keep", "next", "→", () => decide("keep"), "keep")),
+    h("div", { class: "chips" }, ...chips.map((l, i) => l && h("button", { type: "button", "aria-pressed": String(t.labels.includes(l.id)), title: `${l.name} (${i + 1})`,
+      onclick: () => toggleLabel(l.id) }, use.dot(l), h("span", {}, l.name), h("kbd", {}, String(i + 1)))),
+    h("button", { type: "button", onclick: use.chooseLabels, title: "All labels, or a new one (l)" }, "More labels", h("kbd", {}, "L"))));
+  // In the subject's own box, so that the subject does not move down for it.
+  $("thread").querySelector(".alike")?.remove();
+  if (same.length) $("thread").querySelector(".hero")?.append(h("div", { class: "alike" }, h("span", {}, `${same.length} more from ${person.name}`),
+      t.in_inbox ? everyone(`Archive all ${same.length + 1}`, "archive") : null, everyone(`Delete all ${same.length + 1}`, "trash")));
 }
 
 function finish() {
