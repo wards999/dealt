@@ -98,8 +98,8 @@ export function avatar(name, key = name) {
 }
 
 export const errorText = (e) =>
-  e?.kind === "network" ? `Could not reach Google. Check your connection. (${e.message})`
-  : e?.kind === "api" ? `Gmail refused the request: ${e.message}`
+  e?.kind === "network" ? `Could not reach the mail service. Check your connection. (${e.message})`
+  : e?.kind === "api" ? `The mail service refused the request: ${e.message}`
   : e?.kind === "maybe_sent" ? "The connection dropped while sending. Check Sent before trying again, because the message may have gone out."
   : e?.message ?? String(e);
 

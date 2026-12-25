@@ -22,9 +22,10 @@ export function startWork({ name, ids, total = null, paged = false, takes = () =
   work = {
     name, total, paged, takes, leave, queue: [...ids], seen: new Set(known.map((t) => t.id)), newest: Math.max(0, ...known.map((t) => t.date_ms)),
     now: null, moved: 0, history: [], arrived: new Set(), counts: { archive: 0, trash: 0, keep: 0, move_to_inbox: 0, move: 0 }, labelled: new Set(), unread: new Set(), shown: new Map(),
-    chips: usual(known), ahead: null, busy: false,
+    chips: [], chipsOf: new Map(), known: [], ahead: null, busy: false,
   };
   $("app").classList.add("working");
+  work.known = known;
   next();
 }
 
@@ -105,6 +106,11 @@ async function next() {
   w.now = w.queue.shift();
   skip();
   const t = use.row(w.now);
+  use.select(t);
+  if (use.labels()) {
+    if (!w.chipsOf.has(t.mailbox)) w.chipsOf.set(t.mailbox, usual(w.known));
+    w.chips = w.chipsOf.get(t.mailbox);
+  }
   w.shown.set(t.id, t);
   if (t.unread) w.unread.add(t.id); // Opening it marks it as read.
   const ready = w.ahead?.last === t.last_message_id ? w.ahead.thread : null;
@@ -221,7 +227,7 @@ async function previous() {
 function alike(t) {
   const { key } = use.person(t);
   // A conversation with more people in it is not decided by who wrote last.
-  const from = (o) => o && o.senders.length === 1 && use.person(o).key === key;
+  const from = (o) => o && o.mailbox === t.mailbox && o.senders.length === 1 && use.person(o).key === key;
   return from(t) ? work.queue.filter((id) => from(use.row(id))) : [];
 }
 
@@ -258,9 +264,9 @@ function draw() {
       big("Leave unread", "unread", "Shift+U", () => decide("mark_unread")),
       h("button", { type: "button", class: "do back", onclick: previous, disabled: passed(w) && !w.busy ? null : "", title: "Previous (←)", "aria-label": "Previous" }, icon("previous")),
       big("Next", "next", "→", () => decide("keep"), "keep")),
-    h("div", { class: "chips" }, use.canMove() ? h("button", { type: "button", class: "into", onclick: () => use.chooseMove([w.now]), title: "Move to a label, out of the inbox (v)" }, icon("folder"), "Move to…", h("kbd", {}, "V")) : null, ...chips.map((l, i) => l && h("button", { type: "button", "aria-pressed": String(t.labels.includes(l.id)), title: `${l.name} (${i + 1})`,
+    h("div", { class: "chips" }, use.canMove() ? h("button", { type: "button", class: "into", onclick: () => use.chooseMove([w.now]), title: `Move to a ${use.words().place}, out of the inbox (v)` }, icon("folder"), "Move to…", h("kbd", {}, "V")) : null, ...chips.map((l, i) => l && h("button", { type: "button", "aria-pressed": String(t.labels.includes(l.id)), title: `${l.name} (${i + 1})`,
       onclick: () => toggleLabel(l.id) }, use.dot(l), h("span", {}, l.name), h("kbd", {}, String(i + 1)))),
-    h("button", { type: "button", onclick: use.chooseLabels, title: "All labels, or a new one (l)" }, "More labels", h("kbd", {}, "L"))));
+    h("button", { type: "button", onclick: use.chooseLabels, title: `All ${use.words().stickers}, or a new one (l)` }, `More ${use.words().stickers}`, h("kbd", {}, "L"))));
   // In the subject's own box, so that the subject does not move down for it.
   $("thread").querySelector(".alike")?.remove();
   $("thread").querySelector(".state")?.remove();

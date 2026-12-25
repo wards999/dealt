@@ -10,10 +10,10 @@ const plus = (d, days) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + 
 const keyOf = (d) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 
 /**
- * `last` is the newest day shown; null is today, also after midnight. `days`: by
+ * `box` is the mailbox shown; null is all of them. `last` is the newest day shown; null is today, also after midnight. `days`: by
  * day, the IDs shown, how many there are, and whether even that is not all.
  */
-export const calendar = { last: null, scope: "all", days: new Map(), loading: false, note: "" };
+export const calendar = { last: null, box: null, scope: "all", days: new Map(), loading: false, note: "" };
 
 export const showToday = () => { calendar.last = null; };
 /** Goes `by` weeks; not past today. */
@@ -46,6 +46,7 @@ export async function loadDays(use, onlyToday = false) {
   calendar.loading = !onlyToday;
   if (!onlyToday) calendar.note = "";
   let failure = null;
+  let waiting = 0; // days that were asked to come back later
   const work = async () => {
     for (let day; !failure && use.alive() && (day = queue.shift());) {
       for (let tries = 0; ; tries++) {
@@ -53,15 +54,17 @@ export async function loadDays(use, onlyToday = false) {
           const found = await use.peek(searchFor(day), SHOWN);
           if (!use.alive()) return;
           calendar.days.set(keyOf(day), { ids: found.threads.map((t) => t.id), total: found.total, more: found.more });
-          calendar.note = "";
+          if (!waiting) calendar.note = "";
           use.got(found.threads);
           break;
         } catch (e) {
           if (!use.alive()) return;
           if (!busy(e) || tries === 5) { failure ??= e; return; }
-          calendar.note = "Gmail limits how much can be loaded per minute. The rest follows shortly…";
+          calendar.note = "Only so much can be loaded per minute. The rest follows shortly…";
           use.got([]);
+          waiting++;
           await new Promise((done) => setTimeout(done, 15000));
+          waiting--;
           if (!use.alive()) return;
         }
       }
@@ -82,9 +85,11 @@ export const dayName = new Intl.DateTimeFormat(undefined, { weekday: "long", day
 
 function chip(t, use) {
   const { name, key } = use.person(t);
+  const picture = avatar(name, key);
+  if (use.service(t)) picture.append(h("span", { class: "service" }, use.service(t)[0]));
   const el = h("li", { class: ["chip", t.unread && "unread", ...use.marks(t)].filter(Boolean).join(" "), "data-id": t.id,
-    title: `${name}: ${t.subject || "(no subject)"}\n${fullDate(t.date_ms)}${t.unread ? "\nUnread" : ""}`, onclick: () => use.open(t) },
-  avatar(name, key), h("span", { class: "text" }, h("span", { class: "from" }, name), h("span", {}, t.subject || "(no subject)")));
+    title: `${name}: ${t.subject || "(no subject)"}\n${fullDate(t.date_ms)}${use.service(t) ? `\n${use.service(t)}` : ""}${t.unread ? "\nUnread" : ""}`, onclick: () => use.open(t) },
+  picture, h("span", { class: "text" }, h("span", { class: "from" }, name), h("span", {}, t.subject || "(no subject)")));
   el.style.setProperty("--c", colorOf(key));
   return el;
 }
@@ -96,6 +101,7 @@ export function drawCalendar(use) {
   const turn = (name, picture, by) => h("button", { type: "button", class: "turn", title: `${name} (${by < 0 ? "←" : "→"})`, "aria-label": name, disabled: by > 0 && !calendar.last,
     onclick: () => { turnWeek(by); use.reload(); } }, icon(picture));
   const scope = (id, name) => h("button", { type: "button", "aria-pressed": String(calendar.scope === id), onclick: () => { calendar.scope = id; use.reload(); } }, name);
+  const box = (i, name) => h("button", { type: "button", "aria-pressed": String(calendar.box === i), onclick: () => { calendar.box = i; use.reload(); } }, name);
   const column = (d) => {
     const found = calendar.days.get(keyOf(d));
     const list = (found?.ids ?? []).map(use.row).filter(Boolean);
@@ -112,6 +118,7 @@ export function drawCalendar(use) {
   };
   return [
     h("li", { class: "span" }, h("h2", {}, calendar.last ? span.formatRange(days[0], days.at(-1)) : "Last 7 days"),
+      use.services.length ? h("div", { class: "scope", role: "group", "aria-label": "Which mailbox" }, box(null, "Both"), ...use.services.map((name, i) => box(i, name))) : null,
       h("div", { class: "scope", role: "group", "aria-label": "Which mail" }, scope("all", "All mail"), scope("inbox", "Inbox")),
       h("div", { class: "turns" }, turn("Previous 7 days", "previous", -1),
         h("button", { type: "button", title: "Today (t)", disabled: !calendar.last, onclick: () => { showToday(); use.reload(); } }, "Today"), turn("Next 7 days", "next", 1))),

@@ -17,9 +17,17 @@ pub const IMAGE_BASE: &str = if cfg!(windows) { "http://mailimg.localhost/" } el
 
 const KEEP_IMAGES: usize = 5000;
 
+/// The interface names a mailbox by its place in the list with every request, as
+/// IDs of mail and labels mean nothing in another one.
+#[derive(Clone)]
+pub struct Mailbox {
+    pub service: &'static str,
+    pub client: Arc<Client>,
+}
+
 pub struct App {
-    client: Mutex<Option<Arc<Client>>>,
-    /// The built-in sample mailbox is open instead of a real one.
+    mailboxes: Mutex<Vec<Mailbox>>,
+    /// The built-in sample mailboxes are open instead of a real one.
     pub sample: AtomicBool,
     pub outbox: Outbox,
     /// Turns true when the app is closing: held mail goes out at once.
@@ -46,7 +54,7 @@ pub enum Picture {
 impl App {
     pub fn new() -> Result<Self> {
         Ok(App {
-            client: Mutex::default(),
+            mailboxes: Mutex::default(),
             sample: AtomicBool::new(false),
             outbox: Outbox::default(),
             closing: watch::channel(false).0,
@@ -61,16 +69,19 @@ impl App {
         })
     }
 
-    pub fn client(&self) -> Result<Arc<Client>> {
-        self.client
-            .lock()
-            .unwrap()
-            .clone()
+    pub fn mailboxes(&self) -> Vec<Mailbox> {
+        self.mailboxes.lock().unwrap().clone()
+    }
+
+    pub fn client(&self, mailbox: usize) -> Result<Arc<Client>> {
+        let all = self.mailboxes.lock().unwrap();
+        all.get(mailbox)
+            .map(|m| m.client.clone())
             .ok_or_else(|| Error::SignedOut("Please sign in.".into()))
     }
 
-    pub fn set_client(&self, client: Option<Client>, sample: bool) {
-        *self.client.lock().unwrap() = client.map(Arc::new);
+    pub fn set_mailboxes(&self, mailboxes: Vec<Mailbox>, sample: bool) {
+        *self.mailboxes.lock().unwrap() = mailboxes;
         self.sample.store(sample, Ordering::SeqCst);
         *self.choices.lock().unwrap() = None;
         self.images.lock().unwrap().clear();

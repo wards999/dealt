@@ -26,18 +26,19 @@
           <button id="cancel-sign-in" hidden>Cancel</button>
         </li>
       </ol>
-      <p class="quiet">Just looking? <button id="open-sample" class="link">Open a sample mailbox</button></p>
+      <p class="quiet">Just looking? <button id="open-sample" class="link">Open sample mailboxes</button></p>
     </div>
   </main>
 
   <div id="app" hidden>
     <nav id="sidebar" aria-label="Mailbox">
+      <div id="boxes" class="scope" role="group" aria-label="Mailbox" hidden></div>
       <button id="compose-button" class="primary">Compose</button>
+      <div id="parked"></div>
       <ul id="views" class="places"></ul>
       <ul id="labels" class="places" aria-label="Labels" hidden></ul>
-      <div id="parked"></div>
       <div id="account">
-        <span id="sample-badge" hidden>Sample mailbox</span>
+        <span id="sample-badge" hidden>Sample mail</span>
         <span id="email"></span>
         <button id="sign-out" class="link">Sign out</button>
       </div>

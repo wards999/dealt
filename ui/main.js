@@ -1,5 +1,5 @@
-import { $, h, invoke, toast, errorText, shortDate, fullDate, fileSize, mailFrame, icon, avatar, colorOf } from "./util.js";
-import { compose, editDraft, flushDrafts, leaveDock, setUpCompose, setComposeAccount } from "./compose.js";
+import { $, h, invoke as call, toast, errorText, shortDate, fullDate, fileSize, mailFrame, icon, avatar, colorOf } from "./util.js";
+import { compose, editDraft, flushDrafts, leaveDock, setUpCompose, setComposeAccounts } from "./compose.js";
 import { viewPhotos } from "./viewer.js";
 import { drawHome, PLACES, unfold } from "./home.js";
 import { openPalette } from "./palette.js";
@@ -11,6 +11,12 @@ import { setUpLayout } from "./layout.js";
 const VIEWS = { home: "Home", calendar: "Calendar", inbox: "Inbox", starred: "Starred", sent: "Sent", drafts: "Drafts", all: "All mail", spam: "Spam", trash: "Trash" };
 const REFRESH_SECONDS = 30;
 
+// Every open mailbox, and what is known of it. Conversations and messages carry the
+// number of theirs as `mailbox`; `account`, `labels` and `counts` are the current one's.
+let accounts = [];
+let labelsOf = [];
+let countsOf = [];
+let mailbox = 0;
 let account = null;
 let view = "home"; // or "label:<ID>"
 let homeMore = false;
@@ -31,10 +37,66 @@ let counts = { unread: 0, total: 0 }; // the whole inbox, from Gmail
 /** New mail stays under "new" on the home screen until that is left, also once read. */
 const fresh = new Map(); // conversation → its newest message
 
+// ---------- Mailboxes ----------
+
+const ask = (box, command, args = {}) => call(command, { mailbox: box, ...args });
+const invoke = (command, args) => ask(mailbox, command, args);
+const mark = (box, list) => { for (const t of list) t.mailbox = box; return list; };
+const several = (list) => new Set(list.map((t) => t.mailbox)).size > 1;
+const serviceOf = (t) => accounts[t.mailbox]?.service;
+
+/** The mailboxes whose mail is on screen. Only the calendar has more than one. */
+const shown = () => view === "calendar" && calendar.box === null ? accounts.map((_, i) => i) : [mailbox];
+
+/** Makes a mailbox the current one: its places in the sidebar, its labels, its address for writing. */
+function select(box = mailbox) {
+  if (box === mailbox || !accounts[box]) return;
+  mailbox = box;
+  account = accounts[box];
+  labels = labelsOf[box];
+  counts = countsOf[box];
+  setComposeAccounts(accounts, box);
+  drawViews();
+}
+
+/** Shows the same place in another mailbox. */
+function openMailbox(box) {
+  closeThread();
+  const to = labelId() ? "home" : view;
+  select(box);
+  if (to === "calendar") calendar.box = box;
+  return go(to);
+}
+
+function keepLabels(list, box = mailbox) {
+  labelsOf[box] = list;
+  if (box === mailbox) labels = list;
+}
+
+const NOTHING = { unread: 0, total: 0 };
+function keepCounts(list) {
+  countsOf = accounts.map((_, i) => list[i] ?? countsOf[i] ?? NOTHING);
+  counts = countsOf[mailbox];
+}
+const allUnread = () => countsOf.reduce((n, c) => n + c.unread, 0);
+
+/** Outlook keeps a mail in one folder and marks it with categories. Gmail's labels are both. */
+const outlook = () => account?.service === "Outlook";
+const folders = () => labels?.filter((l) => l.kind !== "category");
+const stickers = () => labels?.filter((l) => l.kind !== "folder");
+const words = () => outlook() ? { place: "folder", sticker: "category", stickers: "categories", change: "Categories" } : { place: "label", sticker: "label", stickers: "labels", change: "Labels" };
+
+function drawMailboxes() {
+  $("boxes").hidden = accounts.length < 2;
+  $("boxes").replaceChildren(...accounts.map((a, i) => h("button", { type: "button", title: a.email, "aria-pressed": String(i === mailbox), onclick: () => openMailbox(i) },
+    a.service, countsOf[i]?.unread ? h("span", { class: "count" }, String(countsOf[i].unread)) : null)));
+}
+
 // ---------- Signing in ----------
 
 function showWelcome(status, error, ended = false) {
   account = null;
+  accounts = [];
   dropWork();
   $("arrived").hidden = true;
   open = null;
@@ -44,7 +106,7 @@ function showWelcome(status, error, ended = false) {
   $("label-menu").close();
   $("color-menu").close();
   $("sort-menu").close();
-  setComposeAccount(null);
+  setComposeAccounts(null);
   document.title = "Gmail App";
   $("app").hidden = true;
   $("welcome").hidden = false;
@@ -58,17 +120,22 @@ function showWelcome(status, error, ended = false) {
   $("welcome-error").hidden = !error;
 }
 
-function showMailbox(a) {
-  account = a;
-  setComposeAccount(a);
+function showMailboxes(list) {
+  accounts = list;
+  mailbox = 0;
+  labelsOf = list.map(() => null);
+  countsOf = list.map(() => NOTHING);
+  counts = NOTHING;
+  calendar.box = null;
+  const a = account = list[0];
+  setComposeAccounts(list, 0);
   $("welcome").hidden = true;
   $("app").hidden = false;
-  $("email").textContent = a.email;
   $("sample-badge").hidden = !a.sample;
   $("sign-out").textContent = a.sample ? "Leave sample" : "Sign out";
   closeThread();
   labels = null;
-  known = null;
+  known = list.map(() => null);
   go("home");
   loadLabels();
   watch();
@@ -79,10 +146,10 @@ async function enter(command) {
   try {
     status = await invoke(command);
   } catch (e) {
-    const fallback = await invoke("status").catch(() => ({ has_client: false }));
+    const fallback = await invoke("status").catch(() => ({ has_client: false, accounts: [] }));
     return showWelcome(fallback, errorText(e), e?.kind === "signed_out");
   }
-  if (status.account) showMailbox(status.account);
+  if (status.accounts.length) showMailboxes(status.accounts);
   else showWelcome(status);
 }
 
@@ -110,11 +177,34 @@ const atCalendar = () => view === "calendar" && !search;
 /** Archived mail does not belong here any more. */
 const onlyInbox = () => !search && (view === "inbox" || view === "home" || view === "calendar" && calendar.scope === "inbox");
 
+const byDate = (a, b) => b.date_ms - a.date_ms;
+
+/** `page` is what an earlier answer gave as `next`: the page to get of each mailbox. */
 async function fetchPage(page = null) {
-  if (!atHome()) return invoke("list", { view: listView(), search, page });
-  const [home, now] = await Promise.all([invoke("home"), invoke("inbox_counts").catch(() => counts)]);
-  counts = now;
-  return { threads: home.threads, next: null, more: home.more };
+  if (atHome()) {
+    const box = mailbox;
+    const [home, now] = await Promise.all([invoke("home"), invoke("inbox_counts").catch(() => null)]);
+    const all = [];
+    all[box] = now;
+    keepCounts(all);
+    return { threads: mark(box, home.threads), next: null, more: home.more };
+  }
+  const boxes = shown();
+  const pages = await Promise.all(boxes.map((box, i) => page && !page[i] ? { threads: [], next: null }
+    : ask(box, "list", { view: listView(), search, page: page?.[i] ?? null })));
+  const threads = pages.flatMap((p, i) => mark(boxes[i], p.threads));
+  if (boxes.length > 1) threads.sort(byDate);
+  return { threads, next: pages.some((p) => p.next) ? pages.map((p) => p.next) : null };
+}
+
+/** The newest mail for a search in all the mailboxes shown. */
+async function peek(text, show) {
+  const boxes = shown();
+  const found = await Promise.all(boxes.map((box) => ask(box, "peek", { search: text, show })));
+  return {
+    threads: found.flatMap((f, i) => mark(boxes[i], f.threads)).sort(byDate).slice(0, show),
+    total: found.reduce((n, f) => n + f.total, 0), more: found.some((f) => f.more),
+  };
 }
 
 /** Orders labels by name, parents first, and works out how to show nesting. */
@@ -129,7 +219,8 @@ function arrange(list) {
     }
     return x.length - y.length;
   };
-  return [...list].sort(compare).map((l) => {
+  const rank = { folder: 0, label: 0, category: 1 };
+  return [...list].sort((a, b) => rank[a.kind] - rank[b.kind] || compare(a, b)).map((l) => {
     const path = parts(l);
     const parents = path.map((_, i) => path.slice(0, i).join("/")).filter((p) => p && names.has(p));
     return { ...l, depth: parents.length, short: parents.length ? l.name.slice(parents.at(-1).length + 1) : l.name };
@@ -138,12 +229,12 @@ function arrange(list) {
 
 async function loadLabels() {
   const run = ++labelRun;
-  const from = account;
-  try {
-    const list = await invoke("labels");
-    if (from !== account || run !== labelRun) return;
-    labels = arrange(list);
-  } catch { return; } // The next refresh tries again; the list itself reports trouble.
+  const from = accounts;
+  // The next refresh tries again what fails; the list itself reports trouble.
+  const all = await Promise.all(accounts.map((_, i) => ask(i, "labels").catch(() => null)));
+  if (from !== accounts || run !== labelRun) return;
+  all.forEach((list, i) => list && keepLabels(arrange(list), i));
+  if (!labels) return;
   if (labelId() && !labelOf(labelId())) {
     toast("That label no longer exists");
     closeThread();
@@ -160,13 +251,14 @@ function drawAllLabels() {
 }
 
 function dot(l) {
+  if (l.kind === "folder") return icon("folder");
   const el = h("span", { class: "dot" });
   if (l.background_color) el.style.background = l.background_color;
   return el;
 }
 
 function tags(t) {
-  return (labels ?? []).filter((l) => l.in_list && l.id !== labelId() && t.labels.includes(l.id)).map((l) => {
+  return (labelsOf[t.mailbox ?? mailbox] ?? []).filter((l) => l.in_list && l.id !== labelId() && t.labels.includes(l.id)).map((l) => {
     const el = h("span", { class: "tag", title: l.name }, l.name);
     if (l.background_color && l.text_color) {
       el.style.background = l.background_color;
@@ -178,6 +270,7 @@ function tags(t) {
 
 function rowTags(t) {
   const all = tags(t);
+  if (shown().length > 1) all.unshift(h("span", { class: "tag service" }, serviceOf(t)));
   return all.length ? h("span", { class: "tags" }, ...all) : null;
 }
 
@@ -194,8 +287,8 @@ function drawLabels() {
       onclick: () => go(to) }, dot(l), h("span", {}, l.short));
     el.style.paddingLeft = `${10 + 14 * l.depth}px`;
     const name = `Color of ${l.name}`;
-    return h("li", { "data-to": to, oncontextmenu: (e) => { e.preventDefault(); chooseColor(l); } }, el,
-      h("button", { type: "button", class: "recolor", title: "Change color", "aria-label": name, onclick: () => chooseColor(l) }, icon("color")));
+    return h("li", { "data-to": to, oncontextmenu: (e) => { e.preventDefault(); if (l.kind !== "folder") chooseColor(l); } }, el,
+      l.kind === "folder" ? null : h("button", { type: "button", class: "recolor", title: "Change color", "aria-label": name, onclick: () => chooseColor(l) }, icon("color")));
   }));
   markPlaces();
 }
@@ -231,7 +324,7 @@ function chooseColor(l) {
   const tones = [(n) => `Light ${n}`, (n) => n[0].toUpperCase() + n.slice(1), (n) => `Dark ${n}`];
   menu.replaceChildren(h("h2", { id: "color-title" }, `Color of ${l.name}`),
     h("div", { class: "swatches" }, ...tones.flatMap((tone, i) => Object.entries(COLORS).map(([n, c]) => swatch(c[i], tone(n))))),
-    h("p", { class: "quiet" }, "This changes the label in Gmail too."),
+    h("p", { class: "quiet" }, `This changes the ${words().sticker} in ${account.service} too.`),
     h("footer", {}, l.background_color ? button("No color", () => pick(null)) : null, button("Cancel", () => menu.close())));
   menu.showModal();
 }
@@ -244,9 +337,9 @@ async function setColor(l, color, undoing = false) {
   } catch (e) { return failed(e); }
   if (from !== account) return;
   labelRun++; // A list asked for earlier may still have the old color.
-  labels = labels?.map((x) => x.id === l.id ? { ...x, text_color: now.text_color, background_color: now.background_color } : x);
+  keepLabels(labels?.map((x) => x.id === l.id ? { ...x, text_color: now.text_color, background_color: now.background_color } : x));
   drawAllLabels();
-  if (!color && now.background_color) return toast("Gmail kept the old color. You can remove it on the Gmail website.");
+  if (!color && now.background_color) return toast(`${account.service} kept the old color. You can remove it on the ${account.service} website.`);
   if (undoing) return;
   const before = l.background_color && l.text_color ? { text: l.text_color, background: l.background_color } : null;
   const undo = () => { lastUndo = null; setColor(l, before, true); };
@@ -254,21 +347,22 @@ async function setColor(l, color, undoing = false) {
   lastUndo = { close: toast("Color changed", { seconds: 8, actions: { Undo: undo } }), run: undo };
 }
 
-function drawViews(unread) {
-  if (unread !== undefined) drawViews.unread = unread;
-  const count = drawViews.unread;
+function drawViews() {
+  const count = counts.unread;
+  const all = allUnread();
+  drawMailboxes();
+  $("email").textContent = account.email;
   $("views").replaceChildren(...Object.entries(VIEWS).map(([id, name]) =>
     h("li", { "data-to": id }, h("button", { type: "button", "aria-current": !search && id === view ? "page" : null, onclick: () => go(id) },
       h("span", {}, name), id === "inbox" && count ? h("span", { class: "count" }, String(count)) : null, icon(id)))));
-  document.title = `${count ? `(${count}) ` : ""}${title()} · Gmail App`;
+  document.title = `${all ? `(${all}) ` : ""}${title()} · Gmail App`;
   drawLabels();
 }
 
 function who(t) {
   const sent = view === "sent" && !search;
   if (sent) return `To: ${t.recipients.join(", ")}`;
-  const mine = (s) => account.send_as.some((a) => a.email.toLowerCase() === s.email.toLowerCase());
-  const names = t.senders.map((s) => mine(s) ? "me" : t.senders.length > 1 ? s.name.split(/[\s@]/)[0] : s.name);
+  const names = t.senders.map((s) => isMe(s) ? "me" : t.senders.length > 1 ? s.name.split(/[\s@]/)[0] : s.name);
   return names.join(", ") + (t.message_count > 1 ? ` (${t.message_count})` : "");
 }
 
@@ -310,7 +404,8 @@ function drawList(note) {
   const pile = atHome() || atCalendar() || view === "drafts" && !search ? [] : threads.filter((t) => !t.only_draft);
   $("list-head").replaceChildren(...(pile.length ? [h("h2", {}, title()), button("Work through", workHere, "w")] : []));
   if (dayShown) $("list-head").prepend(h("button", { type: "button", class: "back", title: "Back to the calendar (Esc)", "aria-label": "Back to the calendar", onclick: leaveDay }, icon("previous")));
-  $("threads").replaceChildren(...(atCalendar() ? drawCalendar({ row, marks, person: personOf, open: openThread, day: showDay, reload: () => go("calendar") })
+  $("threads").replaceChildren(...(atCalendar() ? drawCalendar({ row, marks, person: personOf, open: openThread, day: showDay, reload: () => { if (calendar.box !== null) select(calendar.box); return go("calendar"); },
+    services: accounts.length > 1 ? accounts.map((a) => a.service) : [], service: (t) => shown().length > 1 ? serviceOf(t) : null })
     : !atHome() ? threads.map(drawRow) : note && !threads.length ? [] : drawHome(threads, homeMore, {
     marks, open: openThread, tags: rowTags, quick: quickActions, row: drawRow, redraw: () => drawList(),
     reply: answer, archive: (ids) => act("archive", ids), inbox: () => go("inbox"), work: workFrom, workInbox, workNew, counts,
@@ -330,10 +425,11 @@ const button = (label, run, key) => h("button", { type: "button", title: key ? `
 function actionsFor(chosen) {
   const place = search ? "" : view;
   const make = (name, icon, action, key) => ({ name, icon, key, run: (ids) => act(action, ids) });
-  const label = { name: "Label…", icon: "label", key: "l", run: chooseLabels };
+  // Labels and folders belong to one mailbox.
+  const label = !several(chosen) && { name: chosen.some((t) => serviceOf(t) === "Outlook") ? "Categories…" : "Label…", icon: "label", key: "l", run: chooseLabels };
   const home = place === "home" && chosen.length > 0;
   const open = home && chosen.every((t) => t.place === "reply" || t.place === "waiting");
-  if (chosen.length && chosen.every((t) => t.only_draft) && place !== "trash") return [make("Trash", "trash", "trash", "#"), label];
+  if (chosen.length && chosen.every((t) => t.only_draft) && place !== "trash") return [make("Trash", "trash", "trash", "#"), label].filter(Boolean);
   return [
     open && { name: chosen.every((t) => t.place === "waiting") ? "Stop waiting" : "No reply needed", icon: "check", key: "d", run: settle },
     home && chosen.some((t) => !t.in_inbox) ? null
@@ -344,7 +440,7 @@ function actionsFor(chosen) {
     place !== "trash" && make("Trash", "trash", "trash", "#"),
     chosen.some((t) => t.unread) ? make("Mark read", "read", "mark_read", "Shift+I") : make("Mark unread", "unread", "mark_unread", "Shift+U"),
     label,
-    canMove() && { name: "Move to…", icon: "folder", key: "v", run: chooseMove },
+    canMove() && !several(chosen) && { name: "Move to…", icon: "folder", key: "v", run: chooseMove },
     home && chosen.length === 1 && { name: "Sort…", icon: "move", run: ([id]) => chooseSorting(row(id)) },
   ].filter(Boolean);
 }
@@ -362,7 +458,7 @@ function dropRows(ids) {
 function go(to, text = "", day = null) {
   dropWork();
   fresh.clear();
-  if (to === "calendar" && view !== "calendar") showToday();
+  if (to === "calendar" && view !== "calendar") { showToday(); calendar.box = null; }
   dayShown = day;
   calendar.days.clear();
   calendar.note = "";
@@ -388,7 +484,7 @@ async function loadCalendar({ quiet = false, today = false } = {}) {
   const alive = () => run === listRun;
   try {
     await loadDays({
-      alive, peek: (text, show) => invoke("peek", { search: text, show }),
+      alive, peek,
       got: (list) => {
         const at = threads[cursor]?.id;
         const came = new Map(list.map((t) => [t.id, t]));
@@ -415,6 +511,11 @@ async function load(more = false) {
     if (run !== listRun) return;
     const known = new Set(threads.map((t) => t.id));
     threads = more ? [...threads, ...page.threads.filter((t) => !known.has(t.id))] : page.threads;
+    if (more && shown().length > 1) {
+      const at = threads[cursor]?.id;
+      threads.sort(byDate);
+      cursor = threads.findIndex((t) => t.id === at);
+    }
     pages = more ? pages + 1 : 1;
     homeMore = page.more;
     next = page.next;
@@ -436,29 +537,38 @@ async function load(more = false) {
 
 async function countUnread(arrived = false) {
   const before = counts;
-  try { counts = await invoke("inbox_counts"); } catch { return; }
-  drawViews(counts.unread);
+  const [from, box] = [accounts, mailbox];
+  const all = await Promise.all(accounts.map((_, i) => ask(i, "inbox_counts").catch(() => null)));
+  if (from !== accounts || !accounts.length) return;
+  keepCounts(all);
+  drawViews();
+  if (box !== mailbox) return;
   if (atHome() && threads.length && (before.unread !== counts.unread || before.total !== counts.total)) drawList();
-  invoke("announce", { unread: counts.unread, arrived }).catch(() => {});
+  invoke("announce", { unread: allUnread(), arrived }).catch(() => {});
 }
 
 // ---------- New mail ----------
 
-let known = null; // newest message of every inbox conversation seen, by conversation
+let known = []; // by mailbox: the newest message of every inbox conversation seen, by conversation
 let watched = 0;
 
 /** Looks for new mail, whatever is on screen, and shows who it is from. */
 async function watch() {
-  const from = account;
-  if (!from) return;
-  let page;
-  try { page = await invoke("list", { view: "inbox", search: "", page: null }); } catch { return; } // The refresh reports trouble.
-  if (from !== account) return;
+  const from = accounts;
+  if (!from.length) return;
+  // The refresh reports trouble.
+  const pages = await Promise.all(from.map((_, i) => ask(i, "list", { view: "inbox", search: "", page: null }).catch(() => null)));
+  if (from !== accounts) return;
   // Older ones turn up here too, when those above them are archived.
   const since = watched - 10 * 60000;
-  const came = known ? page.threads.filter((t) => t.unread && known.get(t.id) !== t.last_message_id && t.date_ms > since) : [];
-  known ??= new Map();
-  for (const t of page.threads) known.set(t.id, t.last_message_id);
+  const came = pages.flatMap((page, i) => {
+    if (!page) return [];
+    const seen = known[i];
+    const list = seen ? page.threads.filter((t) => t.unread && seen.get(t.id) !== t.last_message_id && t.date_ms > since) : [];
+    known[i] ??= new Map();
+    for (const t of page.threads) known[i].set(t.id, t.last_message_id);
+    return mark(i, list);
+  });
   watched = Date.now();
   if (!came.length) return;
   countUnread(true);
@@ -476,7 +586,8 @@ function showArrived(came) {
   box.replaceChildren(avatar(personOf(first).name, personOf(first).key),
     h("button", { type: "button", class: "what", onclick: () => {
       hide();
-      if (list.length > 1) { closeThread(); return go("home"); }
+      if (list.length > 1) { closeThread(); select(first.mailbox); return go("home"); }
+      if (!shown().includes(first.mailbox)) { closeThread(); select(first.mailbox); go("home"); }
       dropWork();
       openThread(row(first.id) ?? first);
     } }, h("b", {}, list.length > 1 ? `${list.length} new mails` : people[0]), h("span", {}, list.length > 1 ? people.join(", ") : first.subject || "(no subject)")),
@@ -538,11 +649,12 @@ async function refresh(quiet, sent = false) {
     homeMore = page.more;
     const at = threads[cursor]?.id;
     const fresh = new Set(page.threads.map((t) => t.id));
-    const oldest = page.threads.at(-1)?.date_ms ?? 0;
+    const oldest = accounts.map((_, i) => page.threads.findLast((t) => t.mailbox === i)?.date_ms ?? 0);
     // Rows newer than this page's end that are not in it have left this view.
-    const rest = pages > 1 ? threads.filter((t) => !fresh.has(t.id) && t.date_ms <= oldest) : [];
+    const rest = pages > 1 ? threads.filter((t) => !fresh.has(t.id) && t.date_ms <= oldest[t.mailbox]) : [];
     if (pages <= 1) next = page.next;
     threads = [...page.threads, ...rest];
+    if (shown().length > 1) threads.sort(byDate);
     cursor = threads.findIndex((t) => t.id === at);
     for (const id of checked) if (!row(id)) checked.delete(id);
     drawList();
@@ -568,9 +680,9 @@ function targets() {
   return threads[cursor] ? [threads[cursor].id] : [];
 }
 
-const send = (action, list) =>
-  invoke("act", { action, targets: list.map((t) => ({ id: t.id, last_message_id: t.last_message_id })) })
-    .then((r) => { if (r.error) throw r.error; });
+const send = (action, list) => Promise.all([...new Set(list.map((t) => t.mailbox))].map((box) =>
+  ask(box, "act", { action, targets: list.filter((t) => t.mailbox === box).map((t) => ({ id: t.id, last_message_id: t.last_message_id })) })
+    .then((r) => { if (r.error) throw r.error; })));
 
 const DONE = { archive: "Archived", trash: "Moved to trash", untrash: "Moved to inbox", move_to_inbox: "Moved to inbox" };
 
@@ -582,6 +694,11 @@ async function act(action, ids = targets(), quiet = false) {
   let list = ids.map((id) => row(id) ?? (open?.thread.id === id ? open.summary : null)).filter(Boolean);
   if (action === "archive") list = list.filter((t) => t.in_inbox);
   if (!list.length) return;
+  if (action === "move_to_inbox" && !several(list) && serviceOf(list[0]) === "Outlook") {
+    // Out of its folder, so that undoing it puts it back there.
+    const all = (labelsOf[list[0].mailbox] ?? []).filter((l) => l.kind === "folder").map((l) => l.id);
+    if (list.every((t) => t.labels.some((l) => all.includes(l)))) return setLabels(list, ["INBOX"], all, quiet, DONE[action]);
+  }
   const before = list.map((t) => ({ ...t }));
   const place = search ? "" : view;
 
@@ -689,7 +806,9 @@ const canMove = () => !inTrash() && (search || view !== "spam");
 /** Opens the list of labels to move conversations into: that label on, out of where they are. */
 function chooseMove(ids = targets()) {
   const chosen = ids.map((id) => row(id) ?? (open?.thread.id === id ? open.summary : null)).filter((t) => t && !t.only_draft);
-  if (!chosen.length || !canMove()) return;
+  if (!chosen.length || !canMove() || several(chosen)) return;
+  select(chosen[0].mailbox);
+  const word = words().place;
   const menu = $("label-menu");
   const from = account;
   const move = (l) => {
@@ -698,14 +817,14 @@ function chooseMove(ids = targets()) {
     else moveTo(chosen, l);
   };
   const here = search ? null : labelId();
-  const places = (labels ?? []).filter((l) => l.id !== here).map((l) => ({ name: l.name.toLowerCase(), l, el: h("li", {}, h("button", { type: "button", onclick: () => move(l) }, dot(l), l.name)) }));
+  const places = (folders() ?? []).filter((l) => l.id !== here).map((l) => ({ name: l.name.toLowerCase(), l, el: h("li", {}, h("button", { type: "button", onclick: () => move(l) }, dot(l), l.name)) }));
   const make = h("button", { type: "button", onclick: async () => {
     make.disabled = true;
     try {
-      const made = await invoke("create_label", { name: filter.value.trim() });
+      const made = await invoke("create_label", { name: filter.value.trim(), kind: word });
       if (from !== account) return;
       labelRun++; // A list asked for earlier does not have it yet.
-      labels = arrange([...(labels ?? []), made]);
+      keepLabels(arrange([...(labels ?? []), made]));
       drawAllLabels();
       // Closing the box while it was being made means not to move.
       if (menu.open && make.isConnected) move(made);
@@ -714,7 +833,7 @@ function chooseMove(ids = targets()) {
   const narrow = () => {
     const text = filter.value.trim();
     for (const p of places) p.el.hidden = !p.name.includes(text.toLowerCase());
-    make.hidden = !text || (labels ?? []).some((l) => l.name.toLowerCase() === text.toLowerCase());
+    make.hidden = !text || (folders() ?? []).some((l) => l.name.toLowerCase() === text.toLowerCase());
     make.textContent = `Create “${text}” and move`;
   };
   const filter = h("input", { type: "search", placeholder: "Find or create a label", "aria-label": "Find or create a label", autocomplete: "off", spellcheck: "false" });
@@ -738,7 +857,9 @@ function chooseMove(ids = targets()) {
 /** Resolves as `act` does. */
 function moveTo(chosen, to, quiet = false) {
   const here = search ? null : labelId();
-  return setLabels(chosen, [to.id], ["INBOX", ...(here ? [here] : [])], quiet, `Moved to ${to.name}`);
+  if (to.kind === "category") return setLabels(chosen, [to.id], [], quiet, `Marked as ${to.name}`);
+  const others = to.kind === "folder" ? folders().map((l) => l.id).filter((id) => id !== to.id) : here ? [here] : [];
+  return setLabels(chosen, [to.id], ["INBOX", ...others], quiet, `Moved to ${to.name}`);
 }
 
 /** What dropping conversations on a place in the sidebar does, or null if nothing. */
@@ -749,15 +870,17 @@ function dropOn(to, ids) {
   if (to === "trash") return inTrash() ? null : some(() => true, doing("trash"));
   if (to === "inbox") return some((t) => !t.in_inbox && !t.only_draft, doing(inTrash() ? "untrash" : "move_to_inbox"));
   const l = to?.startsWith("label:") && labelOf(to.slice(6));
-  if (!l || !canMove() || to === view && !search) return null;
-  return some((t) => !t.only_draft && (t.in_inbox || !t.labels.includes(l.id)), (fit) => moveTo(fit, l));
+  if (!l || !canMove() || to === view && !search || list.some((t) => t.mailbox !== mailbox)) return null;
+  return some((t) => !t.only_draft && (t.in_inbox && l.kind !== "category" || !t.labels.includes(l.id)), (fit) => moveTo(fit, l));
 }
 
 /** Opens the label list for the conversations an action would apply to. */
 function chooseLabels(ids = targets()) {
   // Kept from here on, so a refresh behind the box cannot change what it is for.
   const chosen = ids.map((id) => row(id) ?? (open?.thread.id === id ? open.summary : null)).filter(Boolean);
-  if (!chosen.length) return;
+  if (!chosen.length || several(chosen)) return;
+  select(chosen[0].mailbox);
+  const word = words();
   const menu = $("label-menu");
   const boxFor = (l) => {
     const count = chosen.filter((t) => t.labels.includes(l.id)).length;
@@ -766,16 +889,16 @@ function chooseLabels(ids = targets()) {
     input.indeterminate = count > 0 && count < chosen.length;
     return { l, input, before: input.indeterminate ? null : input.checked, el: h("li", {}, h("label", {}, input, dot(l), l.name)) };
   };
-  const boxes = (labels ?? []).map(boxFor);
+  const boxes = (stickers() ?? []).map(boxFor);
   const all = h("ul", {}, ...boxes.map((b) => b.el));
   const make = h("button", { type: "button", onclick: async () => {
     const from = account;
     make.disabled = true;
     try {
-      const made = await invoke("create_label", { name: filter.value.trim() });
+      const made = await invoke("create_label", { name: filter.value.trim(), kind: word.sticker });
       if (from !== account) return;
       labelRun++; // A list asked for earlier does not have it yet.
-      labels = arrange([...(labels ?? []), made]);
+      keepLabels(arrange([...(labels ?? []), made]));
       const b = boxFor(made);
       b.input.checked = true;
       boxes.unshift(b);
@@ -810,7 +933,7 @@ function chooseLabels(ids = targets()) {
   };
   narrow();
   menu.replaceChildren(h("form", { onsubmit: apply },
-    h("h2", { id: "label-title" }, chosen.length > 1 ? `Label ${chosen.length} conversations` : "Label conversation"),
+    h("h2", { id: "label-title" }, outlook() ? "Categories" : chosen.length > 1 ? `Label ${chosen.length} conversations` : "Label conversation"),
     ...(labels ? [filter, all, make] : [h("p", {}, "Your labels have not loaded. Refresh, then try again.")]),
     h("footer", {}, labels ? h("button", { class: "primary" }, "Apply") : null, button("Cancel", () => menu.close()))));
   menu.showModal();
@@ -833,6 +956,7 @@ async function setLabels(chosen, add, remove, quiet = false, done = null) {
   if (open && ids.has(open.thread.id)) open.summary.labels = list.find((t) => t.id === open.thread.id).labels;
   const leavesInbox = remove.includes("INBOX");
   if (leavesInbox) for (const t of list) t.in_inbox = false;
+  if (add.includes("INBOX")) for (const t of list) t.in_inbox = true;
   if (!search && (remove.includes(labelId()) && (done || !working()) || leavesInbox && onlyInbox())) {
     dropRows(ids);
     if (open && ids.has(open.thread.id)) closeThread();
@@ -848,7 +972,7 @@ async function setLabels(chosen, add, remove, quiet = false, done = null) {
     await refresh(true);
     return false;
   }
-  if (leavesInbox) countUnread();
+  if (leavesInbox || add.includes("INBOX")) countUnread();
   if (atCalendar()) refresh(true);
   const undo = async () => {
     lastUndo = null;
@@ -859,13 +983,15 @@ async function setLabels(chosen, add, remove, quiet = false, done = null) {
         if (!now) continue;
         now.labels = [...new Set([...now.labels, ...b.change.add])].filter((l) => !b.change.remove.includes(l));
         if (b.change.add.includes("INBOX")) now.in_inbox = true;
+        if (b.change.remove.includes("INBOX")) now.in_inbox = false;
       }
     } catch (e) { await failed(e); }
     return refresh(true);
   };
   if (quiet) return undo;
   lastUndo?.close();
-  const close = toast(list.length > 1 ? `${done ?? "Labels changed"}: ${list.length} conversations` : done ?? "Labels changed", { seconds: 8, actions: { Undo: undo } });
+  const text = done ?? `${serviceOf(list[0]) === "Outlook" ? "Categories" : "Labels"} changed`;
+  const close = toast(list.length > 1 ? `${text}: ${list.length} conversations` : text, { seconds: 8, actions: { Undo: undo } });
   lastUndo = { close, run: undo };
 }
 
@@ -887,7 +1013,7 @@ function closeThread() {
 
 /** The newest message that is not a draft: what a reply answers. */
 const newest = () => open?.thread.messages.findLast((m) => !m.labels.includes("DRAFT"));
-const isMe = (a) => account.send_as.some((s) => s.email.toLowerCase() === a.email.toLowerCase());
+const isMe = (a) => accounts.flatMap((x) => x.send_as).some((s) => s.email.toLowerCase() === a.email.toLowerCase());
 
 /** Everyone a reply to all would reach. */
 function audience(m) {
@@ -967,10 +1093,11 @@ function leaveThread() {
 
 /** `loading` is the conversation, if it was already asked for. */
 async function openThread(summary, loading) {
+  select(summary.mailbox);
   if (summary.only_draft && !inTrash()) {
     cursor = threads.findIndex((t) => t.id === summary.id);
     drawList();
-    return editDraft(summary.last_message_id);
+    return editDraft(summary.last_message_id, summary.mailbox);
   }
   const run = ++threadRun;
   if (open?.thread.id !== summary.id) leaveDock();
@@ -1002,7 +1129,7 @@ async function openThread(summary, loading) {
   else drawList();
 }
 
-const fetchThread = (t) => invoke("open_thread", { id: t.id, inTrash: inTrash() });
+const fetchThread = (t) => ask(t.mailbox, "open_thread", { id: t.id, inTrash: inTrash() }).then((thread) => { mark(t.mailbox, thread.messages); return thread; });
 
 function drawThreadBar() {
   const bar = $("thread").querySelector(".bar");
@@ -1053,7 +1180,7 @@ function drawMessage(m, expanded) {
   const fill = () => {
     const body = h("div", {}, "Loading…");
     const files = m.attachments.filter((a) => !a.inline);
-    if (m.labels.includes("DRAFT")) content.append(h("div", { class: "reply-row" }, button("Continue writing", () => editDraft(m.id))));
+    if (m.labels.includes("DRAFT")) content.append(h("div", { class: "reply-row" }, button("Continue writing", () => editDraft(m.id, m.mailbox))));
     content.append(body, drawFiles(m, files));
     showBody(m, body, false);
   };
@@ -1070,7 +1197,7 @@ function drawFiles(m, files) {
   const pictures = files.filter((a) => PICTURE.test(a.mime));
   const show = async (a) => {
     try {
-      const urls = await Promise.all(pictures.map((p) => invoke("attachment_picture", { messageId: m.id, partId: p.part_id })));
+      const urls = await Promise.all(pictures.map((p) => ask(m.mailbox, "attachment_picture", { messageId: m.id, partId: p.part_id })));
       viewPhotos(pictures.map((p, i) => ({ url: urls[i], name: p.filename, save: () => saveFile(m, p) })), pictures.indexOf(a));
     } catch (e) { failed(e); }
   };
@@ -1084,16 +1211,16 @@ function drawFiles(m, files) {
     const picture = pictures.includes(a);
     const thumb = picture ? h("button", { type: "button", class: "thumb", "aria-label": `View ${a.filename}`, onclick: () => show(a) }, icon("photo")) : null;
     if (picture && a.size < THUMB_LIMIT) {
-      invoke("attachment_picture", { messageId: m.id, partId: a.part_id }).then((src) => thumb.replaceChildren(h("img", { src, alt: "" })), () => {});
+      ask(m.mailbox, "attachment_picture", { messageId: m.id, partId: a.part_id }).then((src) => thumb.replaceChildren(h("img", { src, alt: "" })), () => {});
     }
     return h("li", {}, thumb, h("span", { class: "name", title: a.filename }, a.filename), h("span", { class: "quiet" }, fileSize(a.size)),
       picture ? link("View", `View ${a.filename}`, () => show(a))
-      : OPENS.test(a.filename) ? link("Open", `Open ${a.filename}`, (e) => run(e.target, () => invoke("open_attachment", { messageId: m.id, partId: a.part_id }))) : null,
+      : OPENS.test(a.filename) ? link("Open", `Open ${a.filename}`, (e) => run(e.target, () => ask(m.mailbox, "open_attachment", { messageId: m.id, partId: a.part_id }))) : null,
       link("Save…", `Save ${a.filename}`, (e) => saveFile(m, a, e.target)));
   }));
   if (files.length > 1) {
     list.append(h("li", { class: "all" }, link(`Save all ${files.length}…`, "Save all files", (e) => run(e.target, async () => {
-      const done = await invoke("save_all", { messageId: m.id });
+      const done = await ask(m.mailbox, "save_all", { messageId: m.id });
       if (done) toast(`Saved ${done[0]} files in ${done[1]}`);
     }))));
   }
@@ -1114,7 +1241,7 @@ function clickablePhotos(doc, m, photos) {
 async function showBody(m, place, allowImages) {
   let body;
   try {
-    body = await invoke("message_body", { id: m.id, allowImages });
+    body = await ask(m.mailbox, "message_body", { id: m.id, allowImages });
   } catch (e) {
     place.replaceChildren(h("p", { class: "error" }, errorText(e)), button("Try again", () => showBody(m, place, allowImages)));
     return;
@@ -1153,7 +1280,7 @@ function foldQuote(doc, mail, fit) {
 async function saveFile(m, a, from = {}) {
   from.disabled = true;
   try {
-    const name = await invoke("save_attachment", { messageId: m.id, partId: a.part_id });
+    const name = await ask(m.mailbox, "save_attachment", { messageId: m.id, partId: a.part_id });
     if (name) toast(`Saved ${name}`);
   } catch (e) { failed(e); }
   from.disabled = false;
@@ -1179,6 +1306,7 @@ function move(step) {
   if (!ids.length) return;
   const at = Math.max(0, Math.min(ids.length - 1, ids.indexOf(threads[cursor]?.id) + step));
   cursor = threads.findIndex((t) => t.id === ids[at]);
+  select(threads[cursor].mailbox);
   drawList();
   rows().find((r) => r.dataset.id === ids[at]).scrollIntoView({ block: "nearest" });
   if ($("app").classList.contains("reading") && !threads[cursor].only_draft) openThread(threads[cursor]);
@@ -1198,7 +1326,8 @@ function showPalette() {
     ...(open ? [{ name: "Reply", hint: subject, picture: picture("sent"), run: reply }] : []),
     ...(chosen.length ? actionsFor(chosen).map((a) => ({ name: a.name, hint: subject, picture: picture(a.icon), run: () => a.run(ids) })) : []),
     ...Object.entries(VIEWS).map(([id, name]) => ({ name: `Go to ${name}`, picture: picture(id), run: () => { here(); go(id); } })),
-    ...(labels ?? []).map((l) => ({ name: l.name, hint: "Label", picture: () => dot(l), run: () => { here(); go(`label:${l.id}`); } })),
+    ...accounts.map((a, i) => i !== mailbox && { name: `Go to ${a.service}`, hint: a.email, picture: picture("inbox"), run: () => openMailbox(i) }).filter(Boolean),
+    ...(labels ?? []).map((l) => ({ name: l.name, hint: l.kind[0].toUpperCase() + l.kind.slice(1), picture: () => dot(l), run: () => { here(); go(`label:${l.id}`); } })),
     ...threads.map((t) => ({ name: t.subject || "(no subject)", hint: personOf(t).name, picture: () => avatar(personOf(t).name, personOf(t).key), run: () => openThread(t) })),
     { name: "Refresh", hint: "Ctrl+R", picture: picture("refresh"), run: () => refresh() },
     { name: "Keyboard shortcuts", hint: "?", picture: picture("all"), run: showHelp },
@@ -1301,11 +1430,11 @@ setUpLayout();
 setUpDragging({
   dropOn,
   // A ticked conversation brings the other ticked ones along.
-  idsFor: (id) => checked.has(id) ? [...checked] : [id],
+  idsFor: (id) => { select(row(id)?.mailbox); return checked.has(id) ? [...checked] : [id]; },
   nameOf: (ids) => ids.length > 1 ? `${ids.length} conversations` : row(ids[0])?.subject || "(no subject)",
 });
 setUpWork({
-  threads: () => threads, row, labels: () => labels, dot, person: personOf, reply, inSpam: () => view === "spam" && !search,
+  threads: () => threads, row, labels: () => stickers(), words, select: (t) => select(t.mailbox), dot, person: personOf, reply, inSpam: () => view === "spam" && !search,
   hasMore: () => !!next, loadMore: () => load(true),
   act: (action, ids) => act(action, ids, true), label: (t, add, remove) => setLabels([t], add, remove, true), chooseLabels: () => chooseLabels(),
   canMove, chooseMove, move: (ids, to) => moveTo(ids.map(row).filter(Boolean), to, true),

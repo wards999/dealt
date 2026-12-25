@@ -146,7 +146,7 @@ not signed with a developer certificate.
 
 ### Try it without an account
 
-**Open a sample mailbox** on the first screen, or start the program with
+**Open sample mailboxes** on the first screen, or start the program with
 `--sample`. It uses the same code as real mail, with made-up messages in memory,
 and never goes online.
 

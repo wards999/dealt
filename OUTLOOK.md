@@ -1,7 +1,7 @@
 # Connecting Outlook
 
 For a personal account (outlook.com, hotmail.com, live.com). So far there is only a
-check that the sign-in works; the app itself does not show Outlook mail yet.
+check that the sign-in works; the app shows Outlook only in its sample mailboxes.
 
 These steps follow Microsoft's pages as of December 2026; names may differ slightly.
 

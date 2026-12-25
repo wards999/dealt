@@ -58,6 +58,17 @@ pub enum Action {
     Label { add: Vec<String>, remove: Vec<String> },
 }
 
+/// Gmail has labels, of which a mail can have several. Outlook has folders, where
+/// it is in one, and coloured categories.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LabelKind {
+    #[default]
+    Label,
+    Folder,
+    Category,
+}
+
 /// A label the user made. Gmail's own, such as INBOX, are views instead.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Label {
@@ -69,6 +80,7 @@ pub struct Label {
     /// Gmail's own settings for hiding a label from the sidebar or the list.
     pub in_sidebar: bool,
     pub in_list: bool,
+    pub kind: LabelKind,
 }
 
 #[derive(Debug, Serialize)]
@@ -329,12 +341,16 @@ impl Client {
         label(&answer).ok_or_else(|| Error::Api("Gmail did not confirm the new color".into()))
     }
 
-    pub async fn create_label(&self, name: &str) -> Result<Label> {
+    pub async fn create_label(&self, name: &str, kind: LabelKind) -> Result<Label> {
         let name = name.trim();
         if name.is_empty() {
             return Err(Error::invalid("Give the label a name"));
         }
-        let payload = Payload::Post(json!({"name": name, "labelListVisibility": "labelShow", "messageListVisibility": "show"}));
+        let mut body = json!({"name": name, "labelListVisibility": "labelShow", "messageListVisibility": "show"});
+        if kind != LabelKind::Label {
+            body["kind"] = json!(kind); // Gmail does not know this field.
+        }
+        let payload = Payload::Post(body);
         let answer = parse(&self.transport.call(Request { path: "labels".into(), query: vec![], payload }).await?)?;
         label(&answer).ok_or_else(|| Error::Api("Gmail did not confirm the new label".into()))
     }
@@ -574,6 +590,7 @@ fn label(l: &Value) -> Option<Label> {
         background_color: text(&l["color"]["backgroundColor"]),
         in_sidebar: l["labelListVisibility"] != "labelHide",
         in_list: l["messageListVisibility"] != "hide",
+        kind: serde_json::from_value(l["kind"].clone()).unwrap_or_default(),
     })
 }
 
@@ -693,6 +710,38 @@ mod tests {
         assert!(old.total + new.total >= all.total);
         let none = c.peek(&format!("after:{} before:{}", now + 60, now + 120), 3).await.unwrap();
         assert!(none.threads.is_empty() && none.total == 0 && !none.more);
+    }
+
+    #[tokio::test]
+    async fn outlook_mail_is_in_one_folder() {
+        let c = Client::connect(Box::new(MockTransport::outlook())).await.unwrap();
+        assert_eq!(c.me.email, "sam.reed@outlook.example");
+        let labels = c.labels().await.unwrap();
+        let by_name = |name: &str| labels.iter().find(|l| l.name == name).unwrap().clone();
+        let (house, trips, family) = (by_name("House"), by_name("Trips"), by_name("Family"));
+        assert_eq!((house.kind, family.kind), (LabelKind::Folder, LabelKind::Category));
+        let act = |add: &str, t: ThreadSummary| { let (c, add) = (&c, vec![add.to_string()]); async move {
+            c.act(&Action::Label { add, remove: vec![] }, &t.id, &t.last_message_id).await.unwrap();
+        }};
+        let lunch = || async { find(&c, "subject:lunch in:anywhere").await };
+
+        act(&house.id, lunch().await).await;
+        let t = lunch().await;
+        assert!(t.labels.contains(&house.id) && t.labels.contains(&family.id) && !t.in_inbox, "categories stay");
+        act(&trips.id, t).await;
+        let t = lunch().await;
+        assert!(t.labels.contains(&trips.id) && !t.labels.contains(&house.id));
+        act("INBOX", t).await;
+        let t = lunch().await;
+        assert!(t.in_inbox && !t.labels.contains(&trips.id));
+
+        let new = c.create_label("Garden", LabelKind::Folder).await.unwrap();
+        assert_eq!(new.kind, LabelKind::Folder);
+        act(&new.id, t).await;
+        assert!(!lunch().await.in_inbox);
+        let gmail = client().await.list(View::All, "", None).await.unwrap().threads;
+        let outlook = c.list(View::All, "", None).await.unwrap().threads;
+        assert!(outlook.iter().all(|t| gmail.iter().all(|g| g.id != t.id)), "IDs tell the mailboxes apart");
     }
 
     #[tokio::test]
@@ -912,11 +961,11 @@ mod tests {
     #[tokio::test]
     async fn a_new_label_can_be_used_at_once() {
         let c = client().await;
-        let made = c.create_label(" Garden ").await.unwrap();
+        let made = c.create_label(" Garden ", LabelKind::Label).await.unwrap();
         assert_eq!(made.name, "Garden");
         assert!(c.labels().await.unwrap().contains(&made));
-        assert!(c.create_label("garden").await.is_err(), "the name is taken");
-        assert!(c.create_label(" ").await.is_err());
+        assert!(c.create_label("garden", LabelKind::Label).await.is_err(), "the name is taken");
+        assert!(c.create_label(" ", LabelKind::Label).await.is_err());
         let t = c.list(View::Inbox, "", None).await.unwrap().threads.remove(0);
         c.act(&Action::Label { add: vec![made.id.clone()], remove: vec![] }, &t.id, &t.last_message_id).await.unwrap();
         assert_eq!(c.list(View::Label(made.id), "", None).await.unwrap().threads[0].id, t.id);

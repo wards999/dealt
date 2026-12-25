@@ -6,7 +6,9 @@ const LIMIT = 25 * 1024 * 1024;
 // One message is open at a time; others wait in the sidebar.
 let current = null;
 const parked = [];
-let account = null;
+// The open mailboxes, and the one a new message is written from.
+let accounts = null;
+let box = 0;
 const outgoing = new Map(); // held or being sent, by outbox number
 const early = new Map(); // results that arrived before send() returned
 let options = {};
@@ -37,6 +39,7 @@ function parcel(d) {
     files: d.files.map((f) => f.id),
     photos: d.photos.filter((p) => html.includes(p.url)).map((p) => p.id),
     draftId: d.draft_id ?? null,
+    mailbox: d.mailbox,
   };
 }
 
@@ -201,9 +204,10 @@ function show(d, error) {
   current = d;
   place(options.dock(d));
   d.stopped = false;
+  const account = accounts[d.mailbox];
   $("from").replaceChildren(...account.send_as.map((a) =>
     h("option", { value: a.email }, a.name ? `${a.name} <${a.email}>` : a.email)));
-  $("from-row").hidden = account.send_as.length < 2;
+  $("from-row").hidden = account.send_as.length < 2 && accounts.length < 2;
   for (const f of ["from", "to", "cc", "bcc", "subject"]) $(f).value = d[f];
   $("editor").innerHTML = d.html; // only what this editor produced, or the app cleaned for it
   $("quote").checked = d.quote;
@@ -284,7 +288,7 @@ function discard() {
   const drop = setTimeout(async () => {
     await d.storing?.catch(() => {});
     release(d);
-    if (d.draft_id) await invoke("delete_draft", { draftId: d.draft_id }).catch((e) => toast(`The draft is still in Gmail. ${errorText(e)}`));
+    if (d.draft_id) await invoke("delete_draft", { draftId: d.draft_id, mailbox: d.mailbox }).catch((e) => toast(`The draft is still in ${accounts?.[d.mailbox]?.service ?? "Drafts"}. ${errorText(e)}`));
     options.afterSave?.();
   }, 8000);
   toast("Draft discarded", { seconds: 7, actions: { Undo: () => { clearTimeout(drop); show(d); } } });
@@ -295,33 +299,34 @@ const fresh = (d) => ({ ...blank, files: [], photos: [], source_files: [], messa
 
 export async function compose(mode = "new", source = null, preset = {}) {
   if (source && current?.source_id === source.id && current.mode === mode) return $("editor").focus();
+  const mailbox = source?.mailbox ?? box;
   let start;
   try {
-    start = await invoke("template", { mode, sourceId: source?.id ?? null });
+    start = await invoke("template", { mode, sourceId: source?.id ?? null, mailbox });
   } catch (e) {
     toast(errorText(e));
     return;
   }
   show(fresh({
-    mode, source_id: source?.id ?? null, quote: mode !== "new", has_quote: mode !== "new",
+    mode, mailbox, source_id: source?.id ?? null, quote: mode !== "new", has_quote: mode !== "new",
     source_files: mode === "forward" ? source.attachments.filter((a) => !a.inline) : [],
     ...start, ...preset,
   }));
 }
 
-/** Continues a draft that is in Gmail, by the ID of its message. */
-export async function editDraft(id) {
+/** Continues a stored draft, by the ID of its message. */
+export async function editDraft(id, mailbox = box) {
   const known = [current, ...parked].find((d) => d?.message_ids.includes(id));
   if (known) return reopen(known);
   let d;
   try {
-    d = await invoke("open_draft", { messageId: id });
+    d = await invoke("open_draft", { messageId: id, mailbox });
   } catch (e) {
     toast(errorText(e));
     return;
   }
   const { saved, loses_formatting, ...rest } = d;
-  show(fresh({ ...rest, mode: "draft", source_id: id, from: d.from ?? account.send_as[0].email, quote: d.has_quote,
+  show(fresh({ ...rest, mode: "draft", mailbox, source_id: id, from: d.from ?? accounts[mailbox].send_as[0].email, quote: d.has_quote,
     draft_id: saved.id, message_ids: [saved.message_id] }),
   loses_formatting ? "This draft has formatting this app cannot edit. If you change it here, some of that will be lost." : undefined);
 }
@@ -409,7 +414,7 @@ function setUpDropping() {
   document.addEventListener("dragover", (e) => {
     if (inside && $("editor").contains(e.target)) return;
     e.preventDefault();
-    if (!account || !hasFiles(e) || inside) return;
+    if (!accounts || !hasFiles(e) || inside) return;
     document.body.classList.add("dropping");
     clearTimeout(off);
     off = setTimeout(() => document.body.classList.remove("dropping"), 200);
@@ -418,7 +423,7 @@ function setUpDropping() {
     if (inside && $("editor").contains(e.target)) return setTimeout(changed);
     e.preventDefault();
     document.body.classList.remove("dropping");
-    if (!account || inside) return;
+    if (!accounts || inside) return;
     const files = [...(e.dataTransfer?.files ?? [])];
     const inText = $("editor").contains(e.target);
     if (inText) {
@@ -441,7 +446,7 @@ function setUpDropping() {
 export function setUpCompose(given) {
   options = given;
   listen("send-result", ({ payload }) => finished(payload));
-  listen("mailto", ({ payload }) => account && mailto(payload));
+  listen("mailto", ({ payload }) => accounts && mailto(payload));
   listen("save-drafts", async () => invoke("finish_closing", { saved: await flushDrafts() }));
 
   $("compose").addEventListener("submit", (e) => { e.preventDefault(); send(); });
@@ -464,13 +469,16 @@ export function setUpCompose(given) {
   });
   $("show-quote").addEventListener("click", async () => {
     const d = current;
-    const body = await invoke("quoted_body", { id: d.source_id, mode: d.mode }).catch((e) => showError(errorText(e)));
+    const body = await invoke("quoted_body", { id: d.source_id, mode: d.mode, mailbox: d.mailbox }).catch((e) => showError(errorText(e)));
     if (!body || current !== d) return;
     $("show-quote").hidden = true;
     $("quote-frame").replaceChildren(h("div", { class: "mail" }, mailFrame(body.document, { onKey: keys })));
     $("editor").focus(); // the button that had the focus is gone
   });
-  setUpEditor({ changed, attach: () => pick(false), photo: () => pick(true), signature: () => account.signatures[$("from").value] ?? Object.values(account.signatures)[0] });
+  setUpEditor({ changed, attach: () => pick(false), photo: () => pick(true), signature: () => {
+    const { signatures } = accounts[current.mailbox];
+    return signatures[$("from").value] ?? Object.values(signatures)[0];
+  } });
   // Pasted text comes in as plain text, so no foreign HTML enters this page.
   $("editor").addEventListener("paste", (e) => {
     e.preventDefault();
@@ -483,9 +491,11 @@ export function setUpCompose(given) {
   $("compose").addEventListener("keydown", keys);
 }
 
-export function setComposeAccount(a) {
-  account = a;
-  if (a) return;
+/** `current` is the mailbox new messages are written from. What is being written keeps its own. */
+export function setComposeAccounts(list, now = 0) {
+  accounts = list;
+  box = now;
+  if (list) return;
   for (const d of [current, ...parked]) if (d) { d.stopped = true; clearTimeout(d.timer); }
   if (current) hide();
   parked.length = 0;
