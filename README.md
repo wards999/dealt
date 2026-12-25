@@ -5,7 +5,7 @@ A personal Gmail desktop app for Windows and macOS, written in Rust with
 kept in memory only. Your sign-in is stored in Windows Credential Manager or the
 macOS Keychain.
 
-It can read, search, send, reply, forward, archive, trash, star, label and mark mail as
+It can read, search, send, reply, forward, archive, bin, star, label and mark mail as
 read or unread. Point at a conversation in the list for quick buttons. They are pale at first, and a click opens the mail; rest the pointer on them for a moment to use them. Press Ctrl+K to do anything or find any conversation by typing, and `?` for the other keyboard shortcuts. Drag the
 dividers to change the column widths, or double-click one to reset it. The widths
 are kept in `layout.json` in the app's settings folder.
@@ -34,7 +34,7 @@ by address, so that Settings can list them. **Inbox** still shows everything uns
 
 **Move to…** (`v`) puts a label on and takes the mail out of the inbox, and out of the
 label you are looking at. **Label…** (`l`) only changes the labels.
-You can also drag mail from the list onto a label, **Inbox** or **Trash** in the
+You can also drag mail from the list onto a label, **Inbox** or **Bin** in the
 sidebar. Tick several first to drag them together.
 
 In a wide window, **Work through** shows the next mails at the right and the ones you dealt
@@ -66,7 +66,7 @@ conversation at a time. What you decide brings up the next:
 
 | Key | |
 | --- | --- |
-| `Delete` or `#` | Move to trash |
+| `Delete` or `#` | Move to the bin |
 | `e` | Archive |
 | `→` or `j` | Next mail, leaving this one as it is |
 | `←` or `k` | Back to the last mail you left as it was; what you archived or deleted since stays so |
@@ -195,7 +195,7 @@ the addresses of some well-known tracking services. A normal picture can track t
 and that cannot be told from the mail.
 
 **Permission.** The app asks for one scope, `gmail.modify`: read, send, label,
-archive and trash. It cannot delete mail permanently.
+archive and move to the bin. It cannot delete mail permanently.
 
 **Sending.** Every message is first shown as it will go out, with everyone who gets
 it. Only **Send** in that preview sends it, and no shortcut does. It is then held

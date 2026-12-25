@@ -10,7 +10,7 @@ import { setUpLayout } from "./layout.js";
 import { setUpAccounts } from "./accounts.js";
 import { openSettings, matchLook, setUpSettings } from "./settings.js";
 
-const VIEWS = { home: "Home", calendar: "Week", inbox: "Inbox", starred: "Starred", sent: "Sent", drafts: "Drafts", all: "All mail", spam: "Spam", trash: "Trash" };
+const VIEWS = { home: "Home", calendar: "Week", inbox: "Inbox", starred: "Starred", sent: "Sent", drafts: "Drafts", all: "All mail", spam: "Spam", trash: "Bin" };
 const REFRESH_SECONDS = 30;
 
 // Every open mailbox, and what is known of it. Conversations and messages carry the
@@ -485,7 +485,7 @@ function actionsFor(chosen) {
   const label = !several(chosen) && { name: chosen.some((t) => serviceOf(t) === "Outlook") ? "Categories…" : "Label…", icon: "label", key: "l", run: chooseLabels };
   const home = place === "home" && chosen.length > 0;
   const open = home && chosen.every((t) => t.place === "reply" || t.place === "waiting");
-  if (chosen.length && chosen.every((t) => t.only_draft) && place !== "trash") return [make("Trash", "trash", "trash", "#"), label].filter(Boolean);
+  if (chosen.length && chosen.every((t) => t.only_draft) && place !== "trash") return [make("Bin", "trash", "trash", "#"), label].filter(Boolean);
   return [
     open && { name: chosen.every((t) => t.place === "waiting") ? "Stop waiting" : "No reply needed", icon: "check", key: "d", run: settle },
     home && chosen.some((t) => !t.in_inbox) ? null
@@ -493,7 +493,7 @@ function actionsFor(chosen) {
     : place === "spam" ? make("Not spam", "inbox", "move_to_inbox")
     : chosen.some((t) => t.in_inbox) ? make("Archive", "archive", "archive", "e")
     : make("Move to inbox", "inbox", "move_to_inbox"),
-    place !== "trash" && make("Trash", "trash", "trash", "#"),
+    place !== "trash" && make("Bin", "trash", "trash", "#"),
     chosen.some((t) => t.unread) ? make("Mark read", "read", "mark_read", "Shift+I") : make("Mark unread", "unread", "mark_unread", "Shift+U"),
     label,
     canMove() && !several(chosen) && { name: "Move to…", icon: "folder", key: "v", run: chooseMove },
@@ -738,7 +738,7 @@ const send = (action, list) => Promise.all([...new Set(list.map((t) => t.mailbox
   ask(box, "act", { action, targets: list.filter((t) => t.mailbox === box).map((t) => ({ id: t.id, last_message_id: t.last_message_id })) })
     .then((r) => { if (r.error) throw r.error; })));
 
-const DONE = { archive: "Archived", trash: "Moved to trash", untrash: "Moved to inbox", move_to_inbox: "Moved to inbox" };
+const DONE = { archive: "Archived", trash: "Moved to the bin", untrash: "Moved to inbox", move_to_inbox: "Moved to inbox" };
 
 /**
  * Resolves to a function that undoes it if that is possible, or to false if it
@@ -1370,7 +1370,7 @@ async function saveFile(m, a, from = {}) {
 // ---------- Keyboard ----------
 
 const HELP = [["Ctrl+K", "Do anything"], ["w", "Work through this list"], ["1 to 9, ← / →", "While doing that: label, previous / next mail"], ["j / k", "Next / previous"], ["o or Enter", "Open"], ["u or Esc", "Back to list"], ["x", "Select"], ["d", "No reply needed"],
-  ["e", "Archive"], ["#", "Trash"], ["s", "Star"], ["l", "Label"], ["v", "Move to a label"], ["z", "Undo"], ["Shift+I / Shift+U", "Mark read / unread"], ["c", "Compose"],
+  ["e", "Archive"], ["#", "Bin"], ["s", "Star"], ["l", "Label"], ["v", "Move to a label"], ["z", "Undo"], ["Shift+I / Shift+U", "Mark read / unread"], ["c", "Compose"],
   ["r / a / f", "Reply / all / forward"], ["Ctrl+Enter", "Check and send"], ["/", "Search"], ["g then h, w, i, s, t, d, a", "Home, week, inbox, starred, sent, drafts, all"], ["← / →, t", "In the week: other days, today"],
   ["Ctrl+R", "Refresh"], ["Ctrl+,", "Settings"], ["?", "This list"]];
 
