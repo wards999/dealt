@@ -21,7 +21,7 @@ export function startWork({ name, ids, total = null, paged = false, takes = () =
   const known = use.threads();
   work = {
     name, total, paged, takes, leave, queue: [...ids], seen: new Set(known.map((t) => t.id)), newest: Math.max(0, ...known.map((t) => t.date_ms)),
-    now: null, moved: 0, history: [], arrived: new Set(), counts: { archive: 0, trash: 0, keep: 0, move_to_inbox: 0 }, labelled: new Set(),
+    now: null, moved: 0, history: [], arrived: new Set(), counts: { archive: 0, trash: 0, keep: 0, move_to_inbox: 0 }, labelled: new Set(), unread: new Set(),
     chips: usual(known), ahead: null, busy: false,
   };
   $("app").classList.add("working");
@@ -99,6 +99,7 @@ async function next() {
   w.now = w.queue.shift();
   skip();
   const t = w.item = use.row(w.now);
+  if (t.unread) w.unread.add(t.id); // Opening it marks it as read.
   const ready = w.ahead?.last === t.last_message_id ? w.ahead.thread : null;
   draw();
   arrive();
@@ -223,12 +224,15 @@ function draw() {
       big("Delete", "trash", "Del", () => decide("trash")),
       t.in_inbox ? big("Archive", "archive", "E", () => decide("archive")) : use.inSpam() ? big("Not spam", "inbox", "E", () => decide("move_to_inbox")) : "",
       big("Reply", "sent", "R", use.reply),
-      big("Keep", "next", "→", () => decide("keep"), "keep")),
+      big("Leave unread", "unread", "Shift+U", () => decide("mark_unread")),
+      big("Next", "next", "→", () => decide("keep"), "keep")),
     h("div", { class: "chips" }, ...chips.map((l, i) => l && h("button", { type: "button", "aria-pressed": String(t.labels.includes(l.id)), title: `${l.name} (${i + 1})`,
       onclick: () => toggleLabel(l.id) }, use.dot(l), h("span", {}, l.name), h("kbd", {}, String(i + 1)))),
     h("button", { type: "button", onclick: use.chooseLabels, title: "All labels, or a new one (l)" }, "More labels", h("kbd", {}, "L"))));
   // In the subject's own box, so that the subject does not move down for it.
   $("thread").querySelector(".alike")?.remove();
+  $("thread").querySelector(".state")?.remove();
+  $("thread").querySelector(".hero")?.prepend(h("div", { class: w.unread.has(t.id) ? "state new" : "state" }, w.unread.has(t.id) ? "New" : "Read before"));
   if (same.length) $("thread").querySelector(".hero")?.append(h("div", { class: "alike" }, h("span", {}, `${same.length} more from ${person.name}`),
       t.in_inbox ? everyone(`Archive all ${same.length + 1}`, "archive") : null, everyone(`Delete all ${same.length + 1}`, "trash")));
 }
@@ -237,7 +241,7 @@ function finish() {
   const w = work;
   w.finished = true;
   const n = w.counts;
-  const all = [["Archived", n.archive], ["Deleted", n.trash], ["Labelled", w.labelled.size], ["Not spam", n.move_to_inbox], ["Kept", n.keep]].filter(([, c]) => c);
+  const all = [["Archived", n.archive], ["Deleted", n.trash], ["Labelled", w.labelled.size], ["Not spam", n.move_to_inbox], ["Left as is", n.keep]].filter(([, c]) => c);
   use.blank(h("div", { class: "finished" }, h("h2", {}, w.moved ? "All done" : "Nothing left here"),
     h("ul", {}, ...all.map(([name, c]) => h("li", {}, h("b", {}, String(c)), name))),
     h("button", { type: "button", class: "primary", onclick: stopWork }, "Done")));

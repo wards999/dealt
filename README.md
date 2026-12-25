@@ -40,7 +40,8 @@ conversation at a time. What you decide brings up the next:
 | --- | --- |
 | `Delete` or `#` | Move to trash |
 | `e` | Archive |
-| `→` or `j` | Keep in the inbox |
+| `→` or `j` | Next mail, leaving this one as it is |
+| `Shift+U` | Next mail, leaving this one unread |
 | `1` to `9` | Put on or take off one of the labels shown |
 | `l` | All labels, or a new one |
 | `r` | Reply |
@@ -48,7 +49,8 @@ conversation at a time. What you decide brings up the next:
 | `Esc` | Stop |
 
 When more mail in the pile is from the same sender, it can be archived or deleted
-in one go. Opening a mail marks it as read. `w` starts this in any list, also in a
+in one go. Opening a mail marks it as read; **New** or
+**Read before** above the subject says what it was. `w` starts this in any list, also in a
 label or a search.
 
 ## 1. Set up Google (once, about ten minutes)

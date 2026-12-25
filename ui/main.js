@@ -1033,7 +1033,7 @@ async function saveFile(m, a, from = {}) {
 
 // ---------- Keyboard ----------
 
-const HELP = [["Ctrl+K", "Do anything"], ["w", "Work through this list"], ["1 to 9, →", "While doing that: label, keep"], ["j / k", "Next / previous"], ["o or Enter", "Open"], ["u or Esc", "Back to list"], ["x", "Select"], ["d", "No reply needed"],
+const HELP = [["Ctrl+K", "Do anything"], ["w", "Work through this list"], ["1 to 9, →", "While doing that: label, next mail"], ["j / k", "Next / previous"], ["o or Enter", "Open"], ["u or Esc", "Back to list"], ["x", "Select"], ["d", "No reply needed"],
   ["e", "Archive"], ["#", "Trash"], ["s", "Star"], ["l", "Label"], ["z", "Undo"], ["Shift+I / Shift+U", "Mark read / unread"], ["c", "Compose"],
   ["r / a / f", "Reply / all / forward"], ["Ctrl+Enter", "Send"], ["/", "Search"], ["g then h, i, s, t, d, a", "Home, inbox, starred, sent, drafts, all"],
   ["Ctrl+R", "Refresh"], ["?", "This list"]];
