@@ -34,6 +34,7 @@ const checked = new Set();
 let open = null; // { thread, summary }
 let listRun = 0; // newer loads make older answers void
 let threadRun = 0;
+let opening = null; // the conversation being loaded
 let lastUndo = null;
 let counts = { unread: 0, total: 0 }; // the whole inbox, from Gmail
 /** New mail stays under "new" on the home screen until that is left, also once read. */
@@ -510,6 +511,21 @@ function dropRows(ids) {
   cursor = now === -1 ? Math.min(cursor, threads.length - 1) : now;
 }
 
+/** What to read when the open conversation leaves the list beside it: the one below, else above. */
+function nextAfter(gone) {
+  const beside = $("list-pane").getClientRects().length && !atHome() && !atCalendar() && !working();
+  const at = threads.findIndex((t) => t.id === (open?.thread.id ?? opening));
+  if (!beside || at === -1) return null;
+  const stays = (t) => !gone.has(t.id) && !t.only_draft;
+  return threads.slice(at).find(stays) ?? threads.slice(0, at).findLast(stays) ?? null;
+}
+
+function readNext(next) {
+  if (!next) return closeThread();
+  openThread(next);
+  $("threads").querySelector(".row.cursor")?.scrollIntoView({ block: "nearest" });
+}
+
 function go(to, text = "", day = null) {
   dropWork();
   fresh.clear();
@@ -783,11 +799,14 @@ async function act(action, ids = targets(), quiet = false) {
   }
   const leaves = action === "trash" || (action === "archive" && onlyInbox()) || (DONE[action] && (place === "trash" || place === "spam"));
   const gone = new Set(list.map((t) => t.id));
+  const reading = gone.has(open?.thread.id ?? opening);
+  const next = leaves && reading ? nextAfter(gone) : null;
   if (leaves) dropRows(gone);
   if (DONE[action] || action === "mark_read") dealtWith([...gone]);
   if (DONE[action]) for (const id of gone) checked.delete(id);
-  if (open && gone.has(open.thread.id)) {
-    if (leaves || action === "mark_unread") closeThread();
+  if (reading) {
+    if (leaves) readNext(next);
+    else if (action === "mark_unread") closeThread();
     else drawThreadBar();
   }
   drawList();
@@ -1035,8 +1054,10 @@ async function setLabels(chosen, add, remove, quiet = false, done = null) {
   }
   if (add.includes("INBOX")) for (const t of list) t.in_inbox = true;
   if (!search && (remove.includes(labelId()) && (done || !working()) || leavesInbox && onlyInbox())) {
+    const reading = ids.has(open?.thread.id ?? opening);
+    const next = reading ? nextAfter(ids) : null;
     dropRows(ids);
-    if (open && ids.has(open.thread.id)) closeThread();
+    if (reading) readNext(next);
   }
   for (const id of ids) checked.delete(id);
   drawList();
@@ -1081,7 +1102,7 @@ function toggle(id) {
 
 function closeThread() {
   leaveDock();
-  open = null;
+  open = opening = null;
   drawDock();
   threadRun++;
   $("app").classList.remove("reading");
@@ -1184,6 +1205,7 @@ async function openThread(summary, loading) {
   if (open?.thread.id !== summary.id) leaveDock();
   // Until the new one is here, actions must not reach the previous one.
   open = null;
+  opening = summary.id;
   const at = threads.findIndex((t) => t.id === summary.id);
   if (at !== -1) cursor = at;
   await morph(summary.id, () => {
@@ -1208,6 +1230,7 @@ async function openThread(summary, loading) {
   }
   if (run !== threadRun) return;
   open = { thread, summary };
+  opening = null;
   dealtWith([summary.id]);
   drawDock();
   drawThread();
@@ -1494,6 +1517,8 @@ function keys(e) {
   }[e.key];
   if (!run) return;
   e.preventDefault();
+  // The next one opens after each of these: a key held down must not go through the list.
+  if (e.repeat && ["e", "#", "Delete"].includes(e.key)) return;
   run();
 }
 
