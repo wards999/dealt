@@ -409,8 +409,14 @@ button.colored { display: flex; align-items: center; gap: 8px; padding: 4px 14px
 #thread .bar .tool { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 7px; border: 0; border-radius: 18px; background: none; font-size: 12px; font-weight: 600; line-height: 1.3; white-space: nowrap; }
 #thread .bar .tool:hover { background: var(--hover); }
 #thread .bar .tool svg { width: 32px; height: 32px; padding: 7px; }
-.hero { background: var(--who); color: var(--ink); border-radius: 30px; padding: 26px 26px 24px; margin-bottom: 12px; view-transition-name: focus; }
-.hero h2 { font: 640 clamp(28px, 3.6vw, 56px)/.98 var(--display); letter-spacing: -.045em; margin: 0; overflow-wrap: anywhere; text-wrap: balance; }
+/* In the corner, also when the others need a second row; only the first makes room. */
+#thread .bar:has(.to-close) { display: flow-root; line-height: 0; }
+#thread .bar:has(.to-close) .tool { display: inline-flex; margin: 1px; }
+#thread .bar .to-close { float: right; }
+@media (min-width: 960.1px) { #thread .bar .to-list.tool.tool { display: none; } }
+.hero { container-type: inline-size; background: var(--who); color: var(--ink); border-radius: 30px; padding: 26px 26px 24px; margin-bottom: 12px; view-transition-name: focus; }
+.hero h2 { font: 640 clamp(24px, 8.5cqi, 56px)/1 var(--display); letter-spacing: -.045em; margin: 0; overflow-wrap: anywhere; text-wrap: balance; }
+.hero.long h2 { font-size: clamp(20px, 5.6cqi, 38px); line-height: 1.08; letter-spacing: -.03em; }
 #thread-labels { margin-top: 14px; }
 #thread-labels:empty { display: none; }
 .empty { height: 100%; display: grid; place-items: center; color: var(--quiet); }
@@ -588,7 +594,7 @@ button.colored { display: flex; align-items: center; gap: 8px; padding: 4px 14px
   #thread .bar .tool { padding: 3px 7px; gap: 2px; }
   #thread .bar .tool svg { width: 26px; height: 26px; padding: 5px; }
   .hero { padding: 16px 20px; border-radius: 24px; }
-  .hero h2 { font-size: clamp(22px, 2.4vw, 36px); }
+  .hero h2 { font-size: clamp(20px, 6cqi, 36px); }
   .message { margin-bottom: 5px; border-radius: 20px; }
   .message > button.head { padding: 8px 14px; }
   .message .content { padding: 0 14px 12px; }
@@ -682,6 +688,8 @@ body:has(#app[hidden]) #toasts { width: min(460px, 90vw); }
   #thread-pane { display: none; }
   #app.reading #thread-pane { display: flex; }
   #app.reading #list-pane { display: none; }
+  #thread .bar:has(.to-close) { display: flex; }
+  #thread .bar .to-close.tool.tool { display: none; }
 }
 
 /* Mail being dragged, and where it can go. */

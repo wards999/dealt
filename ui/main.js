@@ -1139,7 +1139,7 @@ async function morph(id, change) {
   await transition.updateCallbackDone;
 }
 
-const hero = (subject) => h("header", { class: "hero" }, h("h2", {}, subject || "(no subject)"), h("div", { class: "tags", id: "thread-labels" }));
+const hero = (subject) => h("header", { class: subject?.length > 60 ? "hero long" : "hero" }, h("h2", {}, subject || "(no subject)"), h("div", { class: "tags", id: "thread-labels" }));
 
 /** Back to the list, or to the whole home screen. */
 function leaveThread() {
@@ -1196,8 +1196,10 @@ const fetchThread = (t) => ask(t.mailbox, "open_thread", { id: t.id, inTrash: in
 function drawThreadBar() {
   const bar = $("thread").querySelector(".bar");
   const actions = checked.size ? [] : actionsFor(targets().map(row).filter(Boolean));
-  bar?.replaceChildren(...[{ name: "Back", icon: "previous", key: "u", run: leaveThread }, ...actions].map((a) =>
-    h("button", { type: "button", class: "tool", title: a.key ? `${a.name} (${a.key})` : a.name, onclick: () => a.run(targets()) }, icon(a.icon), h("span", {}, a.name))));
+  // Beside the list it closes; in a small window, where it hides the list, it goes back.
+  const leave = { key: "Esc", run: leaveThread };
+  bar?.replaceChildren(...[{ ...leave, name: "Back", icon: "previous", kind: "to-list" }, { ...leave, name: "Close", icon: "close", kind: "to-close" }, ...actions].map((a) =>
+    h("button", { type: "button", class: a.kind ? `tool ${a.kind}` : "tool", title: a.key ? `${a.name} (${a.key})` : a.name, onclick: () => a.run(targets()) }, icon(a.icon), h("span", {}, a.name))));
 }
 
 function showNewMessageNotice(summary) {
@@ -1369,7 +1371,7 @@ async function saveFile(m, a, from = {}) {
 
 // ---------- Keyboard ----------
 
-const HELP = [["Ctrl+K", "Do anything"], ["w", "Work through this list"], ["1 to 9, ← / →", "While doing that: label, previous / next mail"], ["j / k", "Next / previous"], ["o or Enter", "Open"], ["u or Esc", "Back to list"], ["x", "Select"], ["d", "No reply needed"],
+const HELP = [["Ctrl+K", "Do anything"], ["w", "Work through this list"], ["1 to 9, ← / →", "While doing that: label, previous / next mail"], ["j / k", "Next / previous"], ["o or Enter", "Open"], ["u or Esc", "Close the mail"], ["x", "Select"], ["d", "No reply needed"],
   ["e", "Archive"], ["#", "Bin"], ["s", "Star"], ["l", "Label"], ["v", "Move to a label"], ["z", "Undo"], ["Shift+I / Shift+U", "Mark read / unread"], ["c", "Compose"],
   ["r / a / f", "Reply / all / forward"], ["Ctrl+Enter", "Check and send"], ["/", "Search"], ["g then h, w, i, s, t, d, a", "Home, week, inbox, starred, sent, drafts, all"], ["← / →, t", "In the week: other days, today"],
   ["Ctrl+R", "Refresh"], ["Ctrl+,", "Settings"], ["?", "This list"]];
