@@ -107,7 +107,8 @@ function showWelcome(status, error, ended = false) {
   account = null;
   accounts = [];
   dropWork();
-  $("arrived").hidden = true;
+  announced = [];
+  drawArrived();
   open = null;
   threads = [];
   labels = null;
@@ -624,17 +625,35 @@ async function watch() {
     return mark(i, list);
   });
   watched = Date.now();
+  // Read, moved or deleted somewhere else, such as on a phone.
+  dealtWith(announced.filter((t) => {
+    const page = pages[t.mailbox]?.threads;
+    if (!page?.length) return false;
+    const now = page.find((p) => p.id === t.id);
+    return now ? !now.unread : t.date_ms > page.at(-1).date_ms;
+  }).map((t) => t.id));
   if (!came.length) return;
   countUnread(true);
-  showArrived(came);
+  announced = [...came, ...announced.filter((t) => !came.some((c) => c.id === t.id))];
+  drawArrived();
 }
 
-function showArrived(came) {
+let announced = []; // new mail the notice at the top speaks of
+
+/** Takes conversations out of that notice. */
+function dealtWith(ids) {
+  const left = announced.filter((t) => !ids.includes(t.id));
+  if (left.length === announced.length) return;
+  announced = left;
+  drawArrived();
+}
+
+function drawArrived() {
   const box = $("arrived");
-  const waiting = box.hidden ? [] : showArrived.list;
-  const list = showArrived.list = [...came, ...waiting.filter((t) => !came.some((c) => c.id === t.id))];
+  const list = announced;
+  const hide = () => { announced = []; box.hidden = true; };
+  if (!list.length) return hide();
   const [first] = list;
-  const hide = () => { box.hidden = true; };
   const people = [...new Set(list.map((t) => personOf(t).name))];
   box.style.setProperty("--c", colorOf(personOf(first).key));
   box.replaceChildren(avatar(personOf(first).name, personOf(first).key),
@@ -765,6 +784,7 @@ async function act(action, ids = targets(), quiet = false) {
   const leaves = action === "trash" || (action === "archive" && onlyInbox()) || (DONE[action] && (place === "trash" || place === "spam"));
   const gone = new Set(list.map((t) => t.id));
   if (leaves) dropRows(gone);
+  if (DONE[action] || action === "mark_read") dealtWith([...gone]);
   if (DONE[action]) for (const id of gone) checked.delete(id);
   if (open && gone.has(open.thread.id)) {
     if (leaves || action === "mark_unread") closeThread();
@@ -1009,7 +1029,10 @@ async function setLabels(chosen, add, remove, quiet = false, done = null) {
   for (const t of list) t.labels = [...new Set([...t.labels, ...add])].filter((l) => !remove.includes(l));
   if (open && ids.has(open.thread.id)) open.summary.labels = list.find((t) => t.id === open.thread.id).labels;
   const leavesInbox = remove.includes("INBOX");
-  if (leavesInbox) for (const t of list) t.in_inbox = false;
+  if (leavesInbox) {
+    for (const t of list) t.in_inbox = false;
+    dealtWith([...ids]);
+  }
   if (add.includes("INBOX")) for (const t of list) t.in_inbox = true;
   if (!search && (remove.includes(labelId()) && (done || !working()) || leavesInbox && onlyInbox())) {
     dropRows(ids);
@@ -1185,6 +1208,7 @@ async function openThread(summary, loading) {
   }
   if (run !== threadRun) return;
   open = { thread, summary };
+  dealtWith([summary.id]);
   drawDock();
   drawThread();
   if (summary.unread) act("mark_read", [summary.id]);
