@@ -482,7 +482,7 @@ function drawList(note) {
 /** Ways to select many at once. Not at home, where groups can be closed. */
 function selectMore() {
   if (atHome() || atCalendar()) return [];
-  const more = (label, list) => button(label, () => { for (const t of list) checked.add(t.id); drawList(); });
+  const more = (label, list) => h("button", { type: "button", class: "many", title: label, onclick: () => { for (const t of list) checked.add(t.id); drawList(); } }, label);
   const who = (t) => { const { name, key } = personOf(t); return `${key} ${name}`; };
   const people = new Set([...checked].map(row).filter(Boolean).map(who));
   const theirs = people.size === 1 ? threads.filter((t) => people.has(who(t))) : [];
