@@ -92,9 +92,37 @@ jobs:
           name: screen-${{ matrix.os }}
           path: screen.png
 
+  # Installs it, opens it with its made-up mail and removes it again.
+  try-windows:
+    needs: windows
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Start-Process (Get-Item *-setup.exe) /S -Wait
+          $app = "$env:LOCALAPPDATA\Dealt\dealt.exe"
+          Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter Dealt.lnk | Select-Object -Expand FullName
+          foreach ($exe in $app, (Get-Item *-windows.exe).FullName) {
+            $p = Start-Process $exe --sample -PassThru
+            Start-Sleep 12
+            $p.Refresh()
+            "$exe : $($p.MainWindowTitle)"
+            if ($p.HasExited -or $p.MainWindowTitle -notlike "*Dealt") { throw "It did not open" }
+            Stop-Process $p -Force
+            Start-Sleep 2
+          }
+          Start-Process "$env:LOCALAPPDATA\Dealt\uninstall.exe" /S -Wait
+          Start-Sleep 5
+          if (Test-Path $app) { throw "It was not removed" }
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, windows, mac, try-mac]
+    needs: [test, windows, mac, try-mac, try-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
