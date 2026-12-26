@@ -79,7 +79,7 @@ fn main() {
         .setup(|tauri| {
             let handle = tauri.handle().clone();
             WebviewWindowBuilder::new(tauri, "main", WebviewUrl::App("index.html".into()))
-                .title("Gmail App")
+                .title("Dealt")
                 .inner_size(1240.0, 820.0)
                 .min_inner_size(720.0, 480.0)
                 // Keeps the page's cache and storage in memory only.
@@ -240,8 +240,8 @@ fn after_send(handle: &AppHandle, app: &App, failed: bool) {
 #[cfg(target_os = "macos")]
 fn mac_menu(handle: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
-    let quit = MenuItemBuilder::with_id("quit", "Quit Gmail App").accelerator("Cmd+Q").build(handle)?;
-    let app = SubmenuBuilder::new(handle, "Gmail App")
+    let quit = MenuItemBuilder::with_id("quit", "Quit Dealt").accelerator("Cmd+Q").build(handle)?;
+    let app = SubmenuBuilder::new(handle, "Dealt")
         .about(None)
         .separator()
         .hide()

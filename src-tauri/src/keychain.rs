@@ -4,7 +4,9 @@ use mailcore::auth::ClientConfig;
 use mailcore::{Error, Result};
 use serde::{Deserialize, Serialize};
 
-const SERVICE: &str = if cfg!(test) { "gmail-app-test" } else { "gmail-app" };
+const SERVICE: &str = if cfg!(test) { "dealt-test" } else { "dealt" };
+/// What the app was called before.
+const OLD_SERVICE: &str = if cfg!(test) { "gmail-app-test" } else { "gmail-app" };
 const CLIENT: &str = "oauth-client";
 /// The addresses signed in to; the first one opens first.
 const ACCOUNTS: &str = "accounts";
@@ -29,6 +31,35 @@ fn write(name: &str, value: &str) -> Result<()> {
     keyring::Entry::new(SERVICE, name)
         .and_then(|e| e.set_password(value))
         .map_err(failed)
+}
+
+/// Moves what is saved under the app's old name. Nothing is removed there until
+/// all of it is saved here, and nothing saved here is replaced.
+pub fn move_from_old_name() -> Result<()> {
+    let old = |name: &str| keyring::Entry::new(OLD_SERVICE, name).map_err(failed);
+    let get = |name: &str| match old(name)?.get_password() {
+        Ok(value) => Ok(Some(value)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(failed(e)),
+    };
+    let list = get(ACCOUNTS)?;
+    let emails: Vec<String> = list.as_deref().and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
+    let mut names: Vec<String> = emails.iter().map(|e| entry(e)).collect();
+    // The list goes last: without it a move that was cut short starts again.
+    names.extend([CLIENT, TOKEN, OUTLOOK, ACCOUNTS].map(String::from));
+    let mut found = Vec::new();
+    for name in names {
+        if let Some(value) = get(&name)? {
+            if read(&name)?.is_none() {
+                write(&name, &value)?;
+            }
+            found.push(name);
+        }
+    }
+    for name in found {
+        old(&name)?.delete_credential().map_err(failed)?;
+    }
+    Ok(())
 }
 
 pub fn client() -> Result<Option<ClientConfig>> {
@@ -146,6 +177,21 @@ mod tests {
         forget_old_sign_in().unwrap();
         assert!(old_sign_in().unwrap().is_none());
         for name in [CLIENT, ACCOUNTS] {
+            forget(name).unwrap();
+        }
+
+        let old = |name: &str| keyring::Entry::new(OLD_SERVICE, name).unwrap();
+        let saved = serde_json::to_string(&Saved { client: client("c"), refresh_token: "moved".into() }).unwrap();
+        old(ACCOUNTS).set_password(r#"["Cat@x.test"]"#).unwrap();
+        old(&entry("cat@x.test")).set_password(&saved).unwrap();
+        old(OUTLOOK).set_password("id").unwrap();
+        move_from_old_name().unwrap();
+        move_from_old_name().unwrap();
+        assert_eq!((accounts().unwrap(), token("cat@x.test")), (vec!["Cat@x.test".to_string()], Some("moved".into())));
+        assert_eq!(outlook_id().unwrap(), Some("id".into()));
+        assert!(old(ACCOUNTS).get_password().is_err() && old(&entry("cat@x.test")).get_password().is_err());
+        forget_account("cat@x.test").unwrap();
+        for name in [OUTLOOK, ACCOUNTS] {
             forget(name).unwrap();
         }
     }

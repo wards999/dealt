@@ -1,6 +1,6 @@
-# Gmail App
+# Dealt
 
-A personal Gmail desktop app for Windows and macOS, written in Rust with
+A desktop app for Gmail that helps you get through your mail, for Windows and macOS, written in Rust with
 [Tauri](https://tauri.app). Mail is fetched from Gmail when you look at it and
 kept in memory only. Your sign-in is stored in Windows Credential Manager or the
 macOS Keychain.
@@ -15,10 +15,26 @@ macOS Keychain.
 All mail in these pictures is made up. To look around without an account, start the
 app with `--sample`.
 
-**Before you use it:** this is a personal project. There is no download, so you build it
-yourself, and you need your own free Google client (steps below). It is used on Windows;
-the macOS version has not been run yet. Outlook works only in the sample mailboxes so far.
-Not made by or connected with Google or Microsoft.
+## Download
+
+From the [latest release](https://github.com/wards999/dealt/releases/latest):
+
+- **Windows 11**: the file ending in `windows-setup.exe` installs it. The one ending in
+  `windows.exe` runs without installing.
+- **macOS 13.3 or later**, Apple Silicon and Intel: the `.dmg`. Drag the app to Applications.
+
+The downloads are not signed with a paid certificate, so both systems warn the first
+time. Windows: **More info**, then **Run anyway**. macOS: try to open the app once, then
+**System Settings**, **Privacy & Security**, **Open Anyway**. The app does not update
+itself.
+
+**Before you use it:** this is a personal project, and you need your own free Google
+client ([steps below](#1-set-up-google-once-about-ten-minutes)). It is used on Windows;
+on macOS it has only been started with its made-up mail. Outlook works only in the sample mailboxes so far.
+Not made by or connected with Google or Microsoft. Gmail is a
+trademark of Google LLC.
+
+## What it does
 
 It can read, search, send, reply, forward, archive, bin, star, label and mark mail as
 read or unread. Point at a conversation in the list for quick buttons. They are pale at first, and a click opens the mail; rest the pointer on them for a moment to use them. Press Ctrl+K to do anything or find any conversation by typing, and `?` for the other keyboard shortcuts. Drag the
@@ -143,7 +159,9 @@ Whatever the type, Google ends the sign-in if you change your Google password,
 remove the app at [your connections page](https://myaccount.google.com/connections),
 or do not use it for six months. The app then asks you to sign in again.
 
-## 2. Build and run
+## 2. Build it yourself
+
+Not needed if you use a download.
 
 ### Windows
 
@@ -155,7 +173,7 @@ Needs Rust with the MSVC toolchain and the Visual Studio Build Tools 2022
 ```
 
 ```powershell
-.\target\release\gmail-app.exe
+.\target\release\dealt.exe
 ```
 
 The script exists because Rust uses the newest Visual Studio it finds, and one
@@ -169,7 +187,7 @@ Needs Rust and the Xcode command-line tools (`xcode-select --install`).
 ```sh
 cargo install tauri-cli --version "^2.0.0" --locked
 cargo tauri build --bundles app
-open "target/release/bundle/macos/Gmail App.app"
+open "target/release/bundle/macos/Dealt.app"
 ```
 
 macOS may ask again for Keychain access after each rebuild, because the app is

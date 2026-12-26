@@ -145,6 +145,7 @@ pub async fn start(app: Shared<'_>) -> Result<Status> {
         if std::env::args().any(|a| a == "--sample") {
             open_sample_mailbox(&app).await?;
         } else {
+            keychain::move_from_old_name()?;
             let adopted = adopt_old_sign_in().await;
             open_all(&app, None).await?;
             if app.mailboxes().is_empty() {
@@ -399,7 +400,7 @@ pub async fn inbox_counts(app: Shared<'_>, mailbox: usize) -> Result<Counts> {
 /// mail. Not with a system notification: Windows would store the mail's text.
 #[tauri::command]
 pub async fn announce(window: WebviewWindow, unread: u64, arrived: bool) {
-    let title = if unread > 0 { format!("({unread}) Gmail App") } else { "Gmail App".into() };
+    let title = if unread > 0 { format!("({unread}) Dealt") } else { "Dealt".into() };
     let _ = window.set_title(&title);
     #[cfg(windows)]
     let _ = window.set_overlay_icon((unread > 0).then(unread_dot));
@@ -578,7 +579,7 @@ pub async fn save_all(app: Shared<'_>, mailbox: usize, window: WebviewWindow, me
     Ok(Some((count, folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy().into_owned())))
 }
 
-const OPENED: &str = "gmail-app-opened-";
+const OPENED: &str = "dealt-opened-";
 
 /// Opening needs a real file. It goes in a folder of its own that is removed
 /// when the app closes, or at the next start if a program still had it open.

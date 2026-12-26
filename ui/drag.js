@@ -30,7 +30,7 @@ export function setUpDragging(given) {
     if (!id) return;
     mail = use.idsFor(id);
     // Nothing from the mail goes along: it could be dropped on another program.
-    e.dataTransfer.setData("application/x-gmail-app", "mail");
+    e.dataTransfer.setData("application/x-dealt", "mail");
     e.dataTransfer.effectAllowed = "move";
     const picture = h("div", { class: "carried" }, use.nameOf(mail));
     document.body.append(picture);

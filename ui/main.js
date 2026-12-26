@@ -1,4 +1,4 @@
-import { $, h, invoke as call, toast, errorText, shortDate, fullDate, fileSize, mailFrame, icon, unreadMark, avatar, colorOf } from "./util.js";
+import { $, h, invoke as call, toast, errorText, shortDate, fullDate, fileSize, mailFrame, icon, unreadMark, avatar, colorOf, shortcut } from "./util.js";
 import { compose, editDraft, flushDrafts, leaveDock, setUpCompose, setComposeAccounts } from "./compose.js";
 import { viewPhotos } from "./viewer.js";
 import { drawHome, PLACES, unfold } from "./home.js";
@@ -119,7 +119,7 @@ function showWelcome(status, error, ended = false) {
   $("sort-menu").close();
   $("settings").close();
   setComposeAccounts(null);
-  document.title = "Gmail App";
+  document.title = "Dealt";
   $("app").hidden = true;
   $("welcome").hidden = false;
   $("client-ready").hidden = !status.has_client;
@@ -397,7 +397,7 @@ function drawViews() {
   $("views").replaceChildren(...Object.entries(VIEWS).map(([id, name]) =>
     h("li", { "data-to": id }, h("button", { type: "button", "aria-current": !search && id === view ? "page" : null, onclick: () => go(id) },
       h("span", {}, name), id === "inbox" && count ? h("span", { class: "count" }, String(count)) : null, icon(id)))));
-  document.title = `${all ? `(${all}) ` : ""}${title()} · Gmail App`;
+  document.title = `${all ? `(${all}) ` : ""}${title()} · Dealt`;
   drawLabels();
 }
 
@@ -1444,10 +1444,13 @@ async function saveFile(m, a, from = {}) {
 
 // ---------- Keyboard ----------
 
-const HELP = [["Ctrl+K", "Do anything"], ["w", "Work through this list"], ["1 to 9, ← / →", "While doing that: label, previous / next mail"], ["j / k", "Next / previous"], ["o or Enter", "Open"], ["u or Esc", "Close the mail"], ["x", "Select"], ["Shift+click", "Select all up to there"], ["Ctrl+click", "Select one more"], ["d", "No reply needed"],
+for (const id of ["open-settings", "open-palette", "refresh"]) $(id).title = shortcut($(id).title);
+$("open-palette").textContent = shortcut($("open-palette").textContent);
+
+const HELP = [[shortcut("Ctrl+K"), "Do anything"], ["w", "Work through this list"], ["1 to 9, ← / →", "While doing that: label, previous / next mail"], ["j / k", "Next / previous"], ["o or Enter", "Open"], ["u or Esc", "Close the mail"], ["x", "Select"], ["Shift+click", "Select all up to there"], [shortcut("Ctrl+click"), "Select one more"], ["d", "No reply needed"],
   ["e", "Archive"], ["#", "Bin"], ["s", "Star"], ["l", "Label"], ["v", "Move to a label"], ["z", "Undo"], ["Shift+I / Shift+U", "Mark read / unread"], ["c", "Compose"],
-  ["r / a / f", "Reply / all / forward"], ["Ctrl+Enter", "Check and send"], ["/", "Search"], ["g then h, w, i, s, t, d, a", "Home, week, inbox, starred, sent, drafts, all"], ["← / →, t", "In the week: other days, today"],
-  ["Ctrl+R", "Refresh"], ["Ctrl+,", "Settings"], ["?", "This list"]];
+  ["r / a / f", "Reply / all / forward"], [shortcut("Ctrl+Enter"), "Check and send"], ["/", "Search"], ["g then h, w, i, s, t, d, a", "Home, week, inbox, starred, sent, drafts, all"], ["← / →, t", "In the week: other days, today"],
+  [shortcut("Ctrl+R"), "Refresh"], [shortcut("Ctrl+,"), "Settings"], ["?", "This list"]];
 
 function showHelp() {
   $("help").replaceChildren(h("h2", {}, "Keyboard shortcuts"),
@@ -1485,10 +1488,10 @@ function showPalette() {
     ...accounts.map((a, i) => i !== mailbox && { name: `Go to ${boxName(a)}`, hint: a.email, picture: picture("inbox"), run: () => openMailbox(i) }).filter(Boolean),
     ...(labels ?? []).map((l) => ({ name: l.name, hint: l.kind[0].toUpperCase() + l.kind.slice(1), picture: () => dot(l), run: () => { here(); go(`label:${l.id}`); } })),
     ...threads.map((t) => ({ name: t.subject || "(no subject)", hint: personOf(t).name, picture: () => avatar(personOf(t).name, personOf(t).key), run: () => openThread(t) })),
-    { name: "Refresh", hint: "Ctrl+R", picture: picture("refresh"), run: () => refresh() },
+    { name: "Refresh", hint: shortcut("Ctrl+R"), picture: picture("refresh"), run: () => refresh() },
     { name: "Add or leave a mailbox", hint: "Settings", picture: picture("person"), run: openSettings },
     { name: "Safe senders", hint: "Settings", picture: picture("person"), run: openSettings },
-    { name: "Settings", hint: "Ctrl+,", picture: picture("settings"), run: openSettings },
+    { name: "Settings", hint: shortcut("Ctrl+,"), picture: picture("settings"), run: openSettings },
     { name: "Keyboard shortcuts", hint: "?", picture: picture("all"), run: showHelp },
   ], (text) => ({ name: `Search mail for “${text}”`, picture: picture("search"), run: () => { here(); go(view, text); } }));
 }

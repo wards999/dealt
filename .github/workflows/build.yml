@@ -33,8 +33,8 @@ jobs:
         run: |
           mkdir dist
           v=$(sed -n 's/.*"version": "\(.*\)".*/\1/p' src-tauri/tauri.conf.json)
-          cp target/release/bundle/nsis/*-setup.exe "dist/Gmail-App-$v-windows-setup.exe"
-          cp target/release/gmail-app.exe "dist/Gmail-App-$v-windows.exe"
+          cp target/release/bundle/nsis/*-setup.exe "dist/Dealt-$v-windows-setup.exe"
+          cp target/release/dealt.exe "dist/Dealt-$v-windows.exe"
       - uses: actions/upload-artifact@v7
         with:
           name: windows
@@ -52,7 +52,7 @@ jobs:
         run: |
           mkdir dist
           v=$(sed -n 's/.*"version": "\(.*\)".*/\1/p' src-tauri/tauri.conf.json)
-          cp target/universal-apple-darwin/release/bundle/dmg/*.dmg "dist/Gmail-App-$v-mac.dmg"
+          cp target/universal-apple-darwin/release/bundle/dmg/*.dmg "dist/Dealt-$v-mac.dmg"
       - uses: actions/upload-artifact@v7
         with:
           name: mac
@@ -74,14 +74,14 @@ jobs:
           name: mac
       - run: |
           hdiutil attach *.dmg -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg"
-          ditto "$RUNNER_TEMP/dmg/Gmail App.app" "/Applications/Gmail App.app"
-          codesign --verify --deep --strict --verbose=2 "/Applications/Gmail App.app"
-          lipo -archs "/Applications/Gmail App.app/Contents/MacOS/"*
-          open "/Applications/Gmail App.app" --args --sample
+          ditto "$RUNNER_TEMP/dmg/Dealt.app" "/Applications/Dealt.app"
+          codesign --verify --deep --strict --verbose=2 "/Applications/Dealt.app"
+          lipo -archs "/Applications/Dealt.app/Contents/MacOS/"*
+          open "/Applications/Dealt.app" --args --sample
           sleep 20
           screencapture -x screen.png
-          pgrep -fl "Gmail App.app"
-          ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i gmail && exit 1 || true
+          pgrep -fl "Dealt.app"
+          ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i dealt && exit 1 || true
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -98,7 +98,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: files
-      - run: gh release create "$GITHUB_REF_NAME" --draft --title "Gmail App ${GITHUB_REF_NAME#v}" files/windows/* files/mac/*
+      - run: gh release create "$GITHUB_REF_NAME" --draft --title "Dealt ${GITHUB_REF_NAME#v}" files/windows/* files/mac/*
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

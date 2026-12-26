@@ -1,5 +1,5 @@
 // The formatting tools of the compose box.
-import { $, h, icon } from "./util.js";
+import { $, h, icon, shortcut } from "./util.js";
 
 const FONTS = { "Sans serif": "Arial, Helvetica, sans-serif", Serif: "Georgia, 'Times New Roman', serif", Mono: "Consolas, Menlo, monospace",
   Tahoma: "Tahoma, sans-serif", Trebuchet: "'Trebuchet MS', sans-serif", Verdana: "Verdana, sans-serif" };
@@ -156,7 +156,7 @@ export function setUpEditor(given) {
   const gap = () => h("span", { class: "gap" });
   $("format-bar").append(
     choice("Font", FONTS, "fontName", FONTS["Sans serif"]), choice("Size", SIZES, "fontSize", 3), gap(),
-    command("bold", "Bold (Ctrl+B)", "bold"), command("italic", "Italic (Ctrl+I)", "italic"), command("underline", "Underline (Ctrl+U)", "underline"),
+    command("bold", shortcut("Bold (Ctrl+B)"), "bold"), command("italic", shortcut("Italic (Ctrl+I)"), "italic"), command("underline", shortcut("Underline (Ctrl+U)"), "underline"),
     command("strike", "Strikethrough", "strikeThrough"),
     tool("textcolor", "Text color", (e) => colors(e.currentTarget, "foreColor")),
     tool("highlight", "Highlight", (e) => colors(e.currentTarget, "hiliteColor", h("button", { type: "button", onclick: pick(() => run("hiliteColor", "transparent")) }, "No highlight"))), gap(),

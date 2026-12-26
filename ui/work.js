@@ -345,7 +345,7 @@ function finish() {
   w.finished = true;
   const n = w.counts;
   const all = [["Archived", n.archive], ["Moved", n.move], ["Deleted", n.trash], ["Labelled", w.labelled.size], ["Not spam", n.move_to_inbox], ["Left as is", n.keep]].filter(([, c]) => c);
-  use.blank(h("div", { class: "finished" }, h("h2", {}, w.moved ? "All done" : "Nothing left here"),
+  use.blank(h("div", { class: "finished" }, h("h2", {}, w.moved ? "All dealt with" : "Nothing left here"),
     h("ul", {}, ...all.map(([name, c]) => h("li", {}, h("b", {}, String(c)), name))),
     h("button", { type: "button", class: "primary", onclick: stopWork }, "Done")));
   draw();

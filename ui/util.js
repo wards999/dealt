@@ -177,3 +177,7 @@ export function mailFrame(html, { onKey, onReady } = {}) {
   frame.srcdoc = html;
   return frame;
 }
+
+const MAC = navigator.platform.startsWith("Mac");
+/** Names the shortcut key as this computer does. */
+export const shortcut = (text) => MAC ? text.replace(/Ctrl(?=[+ ])/g, "⌘") : text;

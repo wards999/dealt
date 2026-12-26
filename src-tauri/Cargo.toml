@@ -1,9 +1,9 @@
 [package]
-name = "gmail-app"
+name = "dealt"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Personal Gmail desktop app"
+description = "Desktop app for Gmail"
 
 [dependencies]
 futures = "0.3"
