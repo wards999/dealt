@@ -35,7 +35,8 @@ by address, so that Settings can list them. **Inbox** still shows everything uns
 **Move to…** (`v`) puts a label on and takes the mail out of the inbox, and out of the
 label you are looking at. **Label…** (`l`) only changes the labels.
 You can also drag mail from the list onto a label, **Inbox** or **Bin** in the
-sidebar. Tick several first to drag them together.
+sidebar. Tick several first to drag them together. Shift+click ticks everything
+from the last one ticked to there, Ctrl+click ticks one more.
 
 In a wide window, **Work through** shows the next mails at the right and the ones you dealt
 with at the left. Click one to go to it; what you did with it is undone first.

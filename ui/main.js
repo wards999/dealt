@@ -437,9 +437,11 @@ function personOf(t) {
 
 function drawRow(t) {
   const classes = ["row", t.unread && "unread", ...marks(t)].filter(Boolean).join(" ");
-  const box = h("input", { type: "checkbox", "aria-label": `Select ${t.subject}`, onclick: (e) => { e.stopPropagation(); toggle(t.id); } });
+  const box = h("input", { type: "checkbox", "aria-label": `Select ${t.subject}`, onclick: (e) => { e.stopPropagation(); pick(t.id, e.shiftKey); } });
   box.checked = checked.has(t.id);
-  return h("li", { class: classes, "data-id": t.id, onclick: () => openThread(t) },
+  return h("li", { class: classes, "data-id": t.id,
+    onmousedown: (e) => { if (e.shiftKey) e.preventDefault(); }, // Would mark the text in between.
+    onclick: (e) => e.shiftKey || e.ctrlKey || e.metaKey ? pick(t.id, e.shiftKey) : openThread(t) },
     avatar(personOf(t).name, personOf(t).key), box,
     h("button", { type: "button", class: t.starred ? "star on" : "star", "aria-label": t.starred ? "Remove star" : "Star",
       onclick: (e) => { e.stopPropagation(); act(t.starred ? "unstar" : "star", [t.id]); } }, t.starred ? "★" : "☆"),
@@ -473,8 +475,21 @@ function drawList(note) {
   $("list-note").textContent = atCalendar() ? calendar.note : note ?? (threads.length || next || atHome() ? "" : search ? "Nothing found" : "Nothing here");
   const n = checked.size;
   $("bulk").hidden = !n;
-  if (n) $("bulk").replaceChildren(h("span", {}, `${n} selected`), ...actionsFor(targets().map(row).filter(Boolean)).map((a) =>
+  if (n) $("bulk").replaceChildren(h("span", {}, `${n} selected`), ...selectMore(), ...actionsFor(targets().map(row).filter(Boolean)).map((a) =>
     h("button", { type: "button", class: "colored", title: a.key ? `${a.name} (${a.key})` : null, onclick: () => a.run(targets()) }, icon(a.icon), h("span", {}, a.name))), button("Clear", () => { checked.clear(); drawList(); }));
+}
+
+/** Ways to select many at once. Not at home, where groups can be closed. */
+function selectMore() {
+  if (atHome() || atCalendar()) return [];
+  const more = (label, list) => button(label, () => { for (const t of list) checked.add(t.id); drawList(); });
+  const who = (t) => { const { name, key } = personOf(t); return `${key} ${name}`; };
+  const people = new Set([...checked].map(row).filter(Boolean).map(who));
+  const theirs = people.size === 1 ? threads.filter((t) => people.has(who(t))) : [];
+  return [
+    theirs.length > checked.size && theirs.length < threads.length ? more(`All ${theirs.length} from ${personOf(theirs[0]).name}`, theirs) : null,
+    threads.length > checked.size ? more(`Select all ${threads.length}`, threads) : next ? h("span", { class: "quiet" }, "All that are loaded") : null,
+  ].filter(Boolean);
 }
 
 const button = (label, run, key) => h("button", { type: "button", title: key ? `${label} (${key})` : null, onclick: run }, label);
@@ -1098,6 +1113,17 @@ function toggle(id) {
   drawList();
 }
 
+/** Selects one, or with `through` everything from the last one picked, or the open one, to here. */
+function pick(id, through) {
+  const ids = [...$("threads").querySelectorAll(".row")].map((r) => r.dataset.id);
+  const [from, to] = [ids.indexOf([...checked].at(-1) ?? open?.thread.id), ids.indexOf(id)];
+  if (!through || from === -1 || to === -1) return toggle(id);
+  for (const between of ids.slice(Math.min(from, to), Math.max(from, to) + 1)) checked.add(between);
+  checked.delete(id); // So that it is the last one picked.
+  checked.add(id);
+  drawList();
+}
+
 // ---------- Reading ----------
 
 function closeThread() {
@@ -1418,7 +1444,7 @@ async function saveFile(m, a, from = {}) {
 
 // ---------- Keyboard ----------
 
-const HELP = [["Ctrl+K", "Do anything"], ["w", "Work through this list"], ["1 to 9, ← / →", "While doing that: label, previous / next mail"], ["j / k", "Next / previous"], ["o or Enter", "Open"], ["u or Esc", "Close the mail"], ["x", "Select"], ["d", "No reply needed"],
+const HELP = [["Ctrl+K", "Do anything"], ["w", "Work through this list"], ["1 to 9, ← / →", "While doing that: label, previous / next mail"], ["j / k", "Next / previous"], ["o or Enter", "Open"], ["u or Esc", "Close the mail"], ["x", "Select"], ["Shift+click", "Select all up to there"], ["Ctrl+click", "Select one more"], ["d", "No reply needed"],
   ["e", "Archive"], ["#", "Bin"], ["s", "Star"], ["l", "Label"], ["v", "Move to a label"], ["z", "Undo"], ["Shift+I / Shift+U", "Mark read / unread"], ["c", "Compose"],
   ["r / a / f", "Reply / all / forward"], ["Ctrl+Enter", "Check and send"], ["/", "Search"], ["g then h, w, i, s, t, d, a", "Home, week, inbox, starred, sent, drafts, all"], ["← / →, t", "In the week: other days, today"],
   ["Ctrl+R", "Refresh"], ["Ctrl+,", "Settings"], ["?", "This list"]];
