@@ -5,6 +5,21 @@ A personal Gmail desktop app for Windows and macOS, written in Rust with
 kept in memory only. Your sign-in is stored in Windows Credential Manager or the
 macOS Keychain.
 
+![Home, with new mail first](docs/home.png)
+
+| | |
+| --- | --- |
+| ![Working through mail one at a time](docs/work.png) **Work through**: one mail at a time | ![The last seven days side by side](docs/week.png) **Week**: the last 7 days |
+| ![Reading a mail beside the list](docs/read.png) **Inbox**: read beside the list | ![Home in dark colors](docs/home-dark.png) **Dark** |
+
+All mail in these pictures is made up. To look around without an account, start the
+app with `--sample`.
+
+**Before you use it:** this is a personal project. There is no download, so you build it
+yourself, and you need your own free Google client (steps below). It is used on Windows;
+the macOS version has not been run yet. Outlook works only in the sample mailboxes so far.
+Not made by or connected with Google or Microsoft.
+
 It can read, search, send, reply, forward, archive, bin, star, label and mark mail as
 read or unread. Point at a conversation in the list for quick buttons. They are pale at first, and a click opens the mail; rest the pointer on them for a moment to use them. Press Ctrl+K to do anything or find any conversation by typing, and `?` for the other keyboard shortcuts. Drag the
 dividers to change the column widths, or double-click one to reset it. The widths
@@ -217,5 +232,6 @@ pictures and media can be opened; save anything else.
   Drive needs a separate permission; Gmail's API does not offer the other two.
 - Creating, renaming or deleting labels (do that in Gmail; the app
   picks it up at the next refresh), and unread counts per label.
-- Filters, settings, snooze, several accounts.
+- Gmail's filters and settings, and snooze.
+- Outlook with a real account. [OUTLOOK.md](OUTLOOK.md) has the steps for the sign-in check.
 - On macOS, saved attachments are not marked as downloaded from the internet.

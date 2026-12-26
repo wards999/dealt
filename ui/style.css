@@ -341,7 +341,7 @@ body:has(#app.working) #arrived { display: none; }
 .working #thread, .working #dock, .working #deck, .working #work-top { width: min(940px, 100%); margin: 0 auto; }
 .working #dock { padding-bottom: 16px; }
 .working #dock:not(:has(#compose)) { display: none; }
-.working #thread .bar { display: none; }
+#app.working #thread .bar { display: none; }
 .working #thread { overflow-x: hidden; }
 /* In the free middle of the top line; clicks go through to what is under it. */
 body:has(.working) #toasts { top: 10px; bottom: auto; left: 50%; translate: -50% 0; width: min(560px, 60vw); pointer-events: none; }
