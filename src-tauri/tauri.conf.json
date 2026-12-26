@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Dealt",
-  "version": "0.1.0",
   "identifier": "io.github.wards999.dealt",
   "build": { "frontendDist": "../ui" },
   "app": {

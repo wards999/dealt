@@ -5,6 +5,7 @@ use mailcore::images::ImageFetcher;
 use mailcore::message::Message;
 use mailcore::outbox::Outbox;
 use mailcore::triage::Choices;
+use mailcore::update::Update;
 use mailcore::{Error, Result};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -58,6 +59,10 @@ pub struct App {
     pub writing: AtomicBool,
     /// Counts attempts to close, so a late reminder knows it is out of date.
     pub close_attempt: AtomicU64,
+    /// The newer version that was found. Only this one can be installed.
+    pub update: Mutex<Option<Update>>,
+    /// A newer version is in place and starts when this one ends.
+    pub restart: AtomicBool,
     pub stop_sign_in: Notify,
     pub fetcher: ImageFetcher,
     images: Mutex<BTreeMap<u64, Picture>>,
@@ -85,6 +90,8 @@ impl App {
             closing: AtomicBool::new(false),
             writing: AtomicBool::new(false),
             close_attempt: AtomicU64::new(0),
+            update: Mutex::default(),
+            restart: AtomicBool::new(false),
             stop_sign_in: Notify::new(),
             fetcher: ImageFetcher::new()?,
             images: Mutex::default(),

@@ -4,6 +4,7 @@ mod commands;
 mod images;
 mod keychain;
 mod state;
+mod update;
 
 use mailcore::html::is_external_link;
 use state::{App, IMAGE_BASE};
@@ -16,6 +17,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 fn main() {
     commands::remove_opened_files();
+    update::clean_up();
     let app = Arc::new(App::new().expect("the network library starts"));
     let pictures = app.clone();
 
@@ -38,6 +40,9 @@ fn main() {
             commands::open_first,
             commands::check_outlook,
             commands::open_page,
+            commands::version,
+            commands::check_update,
+            commands::install_update,
             commands::list,
             commands::peek,
             commands::home,
@@ -112,9 +117,12 @@ fn main() {
         }
     });
 
-    builder.build(tauri::generate_context!()).expect("the app starts").run(|_, event| {
+    builder.build(tauri::generate_context!()).expect("the app starts").run(move |_, event| {
         if let tauri::RunEvent::Exit = event {
             commands::remove_opened_files();
+            if app.restart.load(Ordering::SeqCst) {
+                update::start_new();
+            }
         }
     });
 }

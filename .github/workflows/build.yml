@@ -32,7 +32,8 @@ jobs:
       - name: Name the files
         run: |
           mkdir dist
-          v=$(sed -n 's/.*"version": "\(.*\)".*/\1/p' src-tauri/tauri.conf.json)
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml)
+          case "$GITHUB_REF" in refs/tags/*) [ "$GITHUB_REF_NAME" = "v$v" ] ;; esac
           cp target/release/bundle/nsis/*-setup.exe "dist/Dealt-$v-windows-setup.exe"
           cp target/release/dealt.exe "dist/Dealt-$v-windows.exe"
       - uses: actions/upload-artifact@v7
@@ -51,8 +52,11 @@ jobs:
       - name: Name the file
         run: |
           mkdir dist
-          v=$(sed -n 's/.*"version": "\(.*\)".*/\1/p' src-tauri/tauri.conf.json)
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml)
+          case "$GITHUB_REF" in refs/tags/*) [ "$GITHUB_REF_NAME" = "v$v" ] ;; esac
           cp target/universal-apple-darwin/release/bundle/dmg/*.dmg "dist/Dealt-$v-mac.dmg"
+      - name: Let it replace an older app, as an update does
+        run: DEALT_DMG=$(ls "$PWD"/dist/*.dmg) cargo test -p dealt --locked replaces_the_old_one -- --ignored
       - uses: actions/upload-artifact@v7
         with:
           name: mac

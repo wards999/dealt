@@ -13,7 +13,7 @@ use mailcore::message::Thread;
 use mailcore::mock::MockTransport;
 use mailcore::transport::{http_client, Endpoints, GmailTransport};
 use mailcore::triage::{Choices, Home, Place};
-use mailcore::{files, files::safe_name, html, outlook, Error, Result};
+use mailcore::{files, files::safe_name, html, outlook, update, Error, Result};
 use mailcore::html::ImageRef;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -287,15 +287,48 @@ pub async fn sign_out(app: Shared<'_>, email: Option<String>) -> Result<Option<S
     Ok(warning)
 }
 
-/// Opens one of the pages the setup guide speaks of. Only these, by name.
+/// Opens one of the pages the app speaks of. Only these, by name.
 #[tauri::command]
 pub fn open_page(page: String) -> Result<()> {
     let url = match page.as_str() {
         "azure" => "https://azure.microsoft.com/free",
         "entra" => "https://entra.microsoft.com",
+        "release" => "https://github.com/wards999/dealt/releases/latest",
         _ => return Err(Error::invalid("There is no such page")),
     };
     open::that_detached(url).map_err(|e| Error::invalid(format!("Could not open the browser. The address is {url} ({e})")))
+}
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[tauri::command]
+pub fn version() -> &'static str {
+    VERSION
+}
+
+/// The newer version there is, if any.
+#[tauri::command]
+pub async fn check_update(app: Shared<'_>) -> Result<Option<String>> {
+    let found = update::check(VERSION).await?;
+    let version = found.as_ref().map(|u| u.version.clone());
+    *app.update.lock().unwrap() = found;
+    Ok(version)
+}
+
+/// Installs what `check_update` found and starts it. False if a message keeps
+/// the app open: the new version then starts the next time.
+#[tauri::command]
+pub async fn install_update(app: Shared<'_>, handle: AppHandle) -> Result<bool> {
+    let found = app.update.lock().unwrap().take().ok_or_else(|| Error::invalid("Check for updates first"))?;
+    let data = update::download(&found).await?;
+    let done = tauri::async_runtime::spawn_blocking(move || crate::update::install(&data)).await;
+    done.map_err(|e| Error::invalid(e.to_string()))??;
+    let restart = crate::may_close(&handle);
+    if restart {
+        app.restart.store(true, Ordering::SeqCst);
+        crate::finish(&handle);
+    }
+    Ok(restart)
 }
 
 /// Signs in to Outlook in the browser and lists the folders, to see whether the

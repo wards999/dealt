@@ -25,8 +25,8 @@ From the [latest release](https://github.com/wards999/dealt/releases/latest):
 
 The downloads are not signed with a paid certificate, so both systems warn the first
 time. Windows: **More info**, then **Run anyway**. macOS: try to open the app once, then
-**System Settings**, **Privacy & Security**, **Open Anyway**. The app does not update
-itself.
+**System Settings**, **Privacy & Security**, **Open Anyway**. **Check for
+updates** in Settings gets newer versions; the app never looks for them by itself.
 
 **Before you use it:** this is a personal project, and you need your own free Google
 client ([steps below](#1-set-up-google-once-about-ten-minutes)). It is used on Windows;
@@ -197,7 +197,7 @@ not signed with a developer certificate.
 
 **Open sample mailboxes** on the first screen, or start the program with
 `--sample`. It uses the same code as real mail, with made-up messages in memory,
-and never goes online.
+and goes online only if you press **Check for updates**.
 
 ## Tests
 

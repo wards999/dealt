@@ -18,5 +18,6 @@ pub mod outbox;
 pub mod outlook;
 pub mod transport;
 pub mod triage;
+pub mod update;
 
 pub use error::{Error, Result};

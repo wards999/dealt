@@ -1,7 +1,8 @@
-// The settings page: the accounts, the safe senders, and how the app looks. Every change of the look
+// The settings page: the accounts, the safe senders, updates, and how the app looks. Every change of the look
 // shows at once and is kept in look.json.
 import { accountsSection } from "./accounts.js";
 import { sendersSection } from "./senders.js";
+import { updatesSection } from "./updates.js";
 import { $, h, invoke, toast, errorText } from "./util.js";
 
 const root = document.documentElement;
@@ -130,6 +131,7 @@ export function openSettings() {
     h("div", { class: "sections" },
       accountsSection(),
       sendersSection(),
+      updatesSection(),
       section("Light or dark", "mode"),
       section("Theme", "theme", null, h("div", { class: "options themes" }, ...themes)),
       section("Main color", "accent", "For buttons and what is selected.",
