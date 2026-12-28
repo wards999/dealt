@@ -16,18 +16,29 @@ function since(ms) {
 }
 
 /** Who a tile is about: the last sender, or the people being waited for. */
-const about = (t) => t.place === "waiting" ? t.recipients.join(", ") : t.sender?.name ?? "(unknown sender)";
+function about(t) {
+  if (t.place === "waiting") return t.recipients.join(", ");
+  if (t.sender) return t.sender.name;
+  // Nobody else wrote here: the user did, to others or to themselves.
+  if (t.person) return `To: ${t.recipients.join(", ")}`;
+  return t.senders.at(-1)?.email ? "Me" : "(unknown sender)";
+}
+/** The picture and color belong to the other person, or to the user in mail to themselves. */
+function face(t) {
+  const own = !t.sender && t.senders.at(-1);
+  return t.person ? [about(t).replace(/^To: /, ""), t.person] : own?.email ? [own.name, own.email] : [about(t), about(t)];
+}
 
 function tile(t, use, size) {
   const waiting = t.place === "waiting";
   const el = h("li", { class: ["tile", t.place, size, t.unread && "unread", ...use.marks(t)].filter(Boolean).join(" "), "data-id": t.id, onclick: () => use.open(t) },
-    h("div", { class: "top" }, avatar(about(t), t.person ?? about(t)), h("span", { class: "who" }, unreadMark(t), about(t)),
+    h("div", { class: "top" }, avatar(...face(t)), h("span", { class: "who" }, unreadMark(t), about(t)),
       h("span", { class: "date" }, waiting ? since(t.date_ms) : shortDate(t.date_ms))),
     h("div", { class: "ask" }, t.ask ?? t.snippet),
     h("div", { class: "foot" }, h("span", { class: "subject" }, t.subject || "(no subject)"), use.tags(t),
       h("button", { type: "button", class: "answer", onclick: (e) => { e.stopPropagation(); use.reply(t); } }, waiting ? "Follow up" : "Reply")),
     use.quick(t));
-  el.style.setProperty("--c", colorOf(t.person ?? about(t)));
+  el.style.setProperty("--c", colorOf(face(t)[1]));
   return el;
 }
 
@@ -44,10 +55,10 @@ function newTile(t, use, size) {
 /** New mail that asks for nothing. */
 function plainTile(t, use) {
   const el = h("li", { class: ["tile", "fresh", t.unread && "unread", ...use.marks(t)].filter(Boolean).join(" "), "data-id": t.id, onclick: () => use.open(t) },
-    h("div", { class: "top" }, avatar(about(t), t.person ?? about(t)), h("span", { class: "who" }, unreadMark(t), about(t)), h("span", { class: "date" }, shortDate(t.date_ms))),
+    h("div", { class: "top" }, avatar(...face(t)), h("span", { class: "who" }, unreadMark(t), about(t)), h("span", { class: "date" }, shortDate(t.date_ms))),
     h("div", { class: "ask" }, t.subject || "(no subject)"),
     h("div", { class: "foot" }, h("span", { class: "subject" }, t.snippet), use.tags(t)), use.quick(t));
-  el.style.setProperty("--c", colorOf(t.person ?? about(t)));
+  el.style.setProperty("--c", colorOf(face(t)[1]));
   return el;
 }
 
@@ -59,7 +70,7 @@ function group(place, list, use) {
   return h("li", { class: show ? "group unfolded" : "group" },
     h("button", { type: "button", class: "fold", "aria-expanded": String(show), onclick: () => { if (!unfolded.delete(place)) unfolded.add(place); use.redraw(); } },
       h("span", { class: "n" }, String(list.length)), h("span", { class: "name" }, icon(picture), name)),
-    h("span", { class: "faces" }, ...faces.slice(0, 3).map((t) => avatar(about(t), t.person ?? about(t)))),
+    h("span", { class: "faces" }, ...faces.slice(0, 3).map((t) => avatar(...face(t)))),
     h("span", { class: "clear" }, h("button", { type: "button", onclick: () => use.work(name, list) }, "Work through"),
       clearable.length ? h("button", { type: "button", title: "Archive these. Starred mail stays.", onclick: () => use.archive(clearable.map((t) => t.id)) }, "Archive all") : null),
     show ? h("ul", {}, ...list.map(use.row)) : null);
