@@ -49,6 +49,7 @@ fn main() {
             commands::sort_thread,
             commands::sort_sender,
             commands::labels,
+            commands::used_labels,
             commands::set_label_color,
             commands::create_label,
             commands::inbox_counts,

@@ -43,6 +43,7 @@ pub struct Home {
 }
 
 const KEEP_CHOICES: usize = 2000;
+const KEEP_LABELS: usize = 20;
 
 /// What the user sorted by hand. Goes in a file, so it holds no mail content:
 /// Gmail's IDs, and senders as hashes. Only the safe senders are there by
@@ -54,6 +55,8 @@ pub struct Choices {
     senders: HashMap<String, Place>,
     /// Addresses whose remote images show without asking.
     safe_senders: BTreeSet<String>,
+    /// The labels put on last in each mailbox, newest first, by ID.
+    used_labels: HashMap<String, Vec<String>>,
     counter: u64,
 }
 
@@ -95,6 +98,17 @@ impl Choices {
             Some(p) => self.senders.insert(key, p),
             None => self.senders.remove(&key),
         }
+    }
+
+    pub fn use_labels(&mut self, mailbox: &str, ids: &[String]) {
+        let list = self.used_labels.entry(sender_key(mailbox)).or_default();
+        list.retain(|id| !ids.contains(id));
+        list.splice(0..0, ids.iter().cloned());
+        list.truncate(KEEP_LABELS);
+    }
+
+    pub fn used_labels(&self, mailbox: &str) -> Vec<String> {
+        self.used_labels.get(&sender_key(mailbox)).cloned().unwrap_or_default()
     }
 
     pub fn set_pictures(&mut self, email: &str, always: bool) {
@@ -237,6 +251,24 @@ mod tests {
 
     fn ask(text: &str) -> String {
         find_ask(text).unwrap_or_default()
+    }
+
+    #[test]
+    fn remembers_the_labels_used_last() {
+        // A file from before there was such a list.
+        let mut c: Choices = serde_json::from_str(r#"{"safe_senders":["ann@x.com"],"counter":3}"#).unwrap();
+        let ids = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(c.used_labels("me@x.com").is_empty() && c.wants_pictures("ann@x.com"));
+        c.use_labels("me@x.com", &ids(&["a", "b"]));
+        c.use_labels("Me@x.com", &ids(&["c"]));
+        c.use_labels("me@x.com", &ids(&["b"]));
+        assert_eq!(c.used_labels("me@x.com"), ["b", "c", "a"]);
+        assert!(c.used_labels("other@x.com").is_empty());
+        for i in 0..30 {
+            c.use_labels("me@x.com", &[i.to_string()]);
+        }
+        assert_eq!((c.used_labels("me@x.com").len(), c.used_labels("me@x.com")[0].as_str()), (KEEP_LABELS, "29"));
+        assert!(!serde_json::to_string(&c).unwrap().contains("me@x.com"));
     }
 
     #[test]

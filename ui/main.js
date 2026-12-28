@@ -17,6 +17,7 @@ const REFRESH_SECONDS = 30;
 // number of theirs as `mailbox`; `account`, `labels` and `counts` are the current one's.
 let accounts = [];
 let labelsOf = [];
+let usedOf = []; // the labels put on last in each mailbox, newest first
 let countsOf = [];
 let mailbox = 0;
 let account = null;
@@ -274,7 +275,9 @@ async function loadLabels() {
   const from = accounts;
   // The next refresh tries again what fails; the list itself reports trouble.
   const all = await Promise.all(accounts.map((_, i) => ask(i, "labels").catch(() => null)));
+  const used = await Promise.all(accounts.map((_, i) => ask(i, "used_labels").catch(() => null)));
   if (from !== accounts || run !== labelRun) return;
+  usedOf = used.map((list, i) => list ?? usedOf[i]);
   all.forEach((list, i) => list && keepLabels(arrange(list), i));
   if (!labels) return;
   if (labelId() && !labelOf(labelId())) {
@@ -1085,6 +1088,8 @@ async function setLabels(chosen, add, remove, quiet = false, done = null) {
     await refresh(true);
     return false;
   }
+  const box = list[0].mailbox;
+  usedOf[box] = [...new Set([...add.filter((l) => l !== "INBOX"), ...(usedOf[box] ?? [])])];
   if (leavesInbox || add.includes("INBOX")) countUnread();
   if (atCalendar()) refresh(true);
   const undo = async () => {
@@ -1606,7 +1611,7 @@ setUpDragging({
   nameOf: (ids) => ids.length > 1 ? `${ids.length} conversations` : row(ids[0])?.subject || "(no subject)",
 });
 setUpWork({
-  threads: () => threads, row, labels: () => stickers(), words, select: (t) => select(t.mailbox), dot, person: personOf, reply, inSpam: () => view === "spam" && !search,
+  threads: () => threads, row, labels: () => stickers(), usedLabels: () => usedOf[mailbox] ?? [], words, select: (t) => select(t.mailbox), dot, person: personOf, reply, inSpam: () => view === "spam" && !search,
   hasMore: () => !!next, loadMore: () => load(true),
   act: (action, ids) => act(action, ids, true), label: (t, add, remove) => setLabels([t], add, remove, true), chooseLabels: () => chooseLabels(),
   canMove, chooseMove, move: (ids, to) => moveTo(ids.map(row).filter(Boolean), to, true),

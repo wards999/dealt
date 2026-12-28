@@ -395,6 +395,7 @@ body:has(.working) #toasts { top: 10px; bottom: auto; left: 50%; translate: -50%
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips button { display: flex; align-items: center; gap: 8px; max-width: 220px; padding: 7px 10px 7px 13px; }
 .chips .into { font-weight: 650; }
+.chips .lead { align-self: center; margin-left: 10px; font-weight: 650; }
 button.colored { display: flex; align-items: center; gap: 8px; padding: 4px 14px 4px 5px; }
 .colored svg { width: 24px; height: 24px; padding: 5px; }
 .chips span:not(.dot) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

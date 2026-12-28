@@ -414,6 +414,13 @@ pub async fn labels(app: Shared<'_>, mailbox: usize) -> Result<Vec<Label>> {
     check(&app, mailbox, app.client(mailbox)?.labels().await)
 }
 
+/// The IDs of the labels put on last, newest first.
+#[tauri::command]
+pub async fn used_labels(app: Shared<'_>, handle: AppHandle, mailbox: usize) -> Result<Vec<String>> {
+    let email = app.client(mailbox)?.me.email.clone();
+    with_choices(&app, &handle, |c| Ok(c.used_labels(&email)))
+}
+
 #[tauri::command]
 pub async fn set_label_color(app: Shared<'_>, mailbox: usize, id: String, color: Option<LabelColor>) -> Result<Label> {
     check(&app, mailbox, app.client(mailbox)?.set_label_color(&id, color).await)
@@ -541,7 +548,7 @@ pub struct ActionResult {
 }
 
 #[tauri::command]
-pub async fn act(app: Shared<'_>, mailbox: usize, action: Action, targets: Vec<Target>) -> Result<ActionResult> {
+pub async fn act(app: Shared<'_>, handle: AppHandle, mailbox: usize, action: Action, targets: Vec<Target>) -> Result<ActionResult> {
     let client = app.client(mailbox)?;
     let calls: Vec<_> = targets
         .into_iter()
@@ -557,6 +564,13 @@ pub async fn act(app: Shared<'_>, mailbox: usize, action: Action, targets: Vec<T
         .buffer_unordered(6)
         .collect()
         .await;
+    if let Action::Label { add, .. } = &action {
+        let used: Vec<String> = add.iter().filter(|id| *id != "INBOX").cloned().collect();
+        if !used.is_empty() && results.iter().any(|(_, r)| r.is_ok()) {
+            // Only decides which buttons come first, so it may fail.
+            let _ = change_choices(&app, &handle, |c| c.use_labels(&client.me.email, &used));
+        }
+    }
     let mut out = ActionResult { failed: Vec::new(), error: None };
     for (id, result) in results {
         if let Err(e) = check(&app, mailbox, result) {

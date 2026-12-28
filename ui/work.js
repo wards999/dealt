@@ -24,17 +24,34 @@ export function startWork({ name, ids, total = null, paged = false, takes = () =
   work = {
     name, total, paged, takes, leave, queue: [...ids], seen: new Set(known.map((t) => t.id)), newest: Math.max(0, ...known.map((t) => t.date_ms)),
     now: null, moved: 0, history: [], arrived: new Set(), counts: { archive: 0, trash: 0, keep: 0, move_to_inbox: 0, move: 0 }, labelled: new Set(), unread: new Set(), shown: new Map(),
-    chips: [], chipsOf: new Map(), known: [], ahead: null, busy: false,
+    chips: [], chipsOf: new Map(), tagged: new Set(), known: [], ahead: null, busy: false,
   };
   $("app").classList.add("working");
   work.known = known;
   next();
 }
 
-/** The labels used most in this mail. They keep their number to the end. */
+/** What other mail programs leave behind when they use Gmail. */
+const LEFTOVER = /^(\[(gmail|google mail|imap)\]|\$)/i;
+
+/** The labels put on last, then those most used in this mail. The rest only if all fit. */
 function usual(threads) {
+  const [all, used] = [use.labels(), use.usedLabels()];
   const count = (l) => threads.filter((t) => t.labels.includes(l.id)).length;
-  return (use.labels() ?? []).map((l) => [l.id, count(l)]).sort((a, b) => b[1] - a[1]).slice(0, CHIPS).map(([id]) => id);
+  const last = (l) => used.includes(l.id) ? used.indexOf(l.id) : Infinity;
+  return all.map((l) => ({ id: l.id, last: last(l), count: count(l), leftover: LEFTOVER.test(l.name) }))
+    .filter((l) => l.last < Infinity || !l.leftover && (l.count || all.length <= CHIPS))
+    .sort((a, b) => a.last === b.last ? b.count - a.count : a.last - b.last).slice(0, CHIPS).map((l) => l.id);
+}
+
+/** Gives a label its own button once it is used. The others keep their number. */
+function giveButton(id) {
+  const { chips, tagged } = work;
+  tagged.add(id);
+  if (chips.includes(id)) return;
+  const spare = chips.findLastIndex((c) => !tagged.has(c));
+  if (chips.length < CHIPS) chips.push(id);
+  else chips[spare === -1 ? CHIPS - 1 : spare] = id;
 }
 
 /** Ends it without going anywhere. */
@@ -168,12 +185,16 @@ function decide(kind, ids = [work.now], to = null) {
 }
 
 /** Moves conversations into a label, and goes on. */
-export const moveNow = (to, ids) => decide("move", ids, to);
+export function moveNow(to, ids) {
+  if (to.kind !== "folder") giveButton(to.id);
+  decide("move", ids, to);
+}
 
 export function labelNow(add, remove) {
   const w = work;
   if (w.busy || !w.now) return;
   const id = w.now;
+  add.forEach(giveButton);
   const undo = use.label(use.row(id), add, remove);
   w.history.push({ kind: "label", undo });
   w.labelled.add(id);
@@ -328,7 +349,8 @@ function draw() {
       big("Leave unread", "unread", "Shift+U", () => decide("mark_unread")),
       h("button", { type: "button", class: "do back", onclick: () => previous(), disabled: passed(w) && !w.busy ? null : "", title: "Previous (←)", "aria-label": "Previous" }, icon("previous")),
       big("Next", "next", "→", () => decide("keep"), "keep")),
-    h("div", { class: "chips" }, use.canMove() ? h("button", { type: "button", class: "into colored", onclick: () => use.chooseMove([w.now]), title: `Move to a ${use.words().place}, out of the inbox (v)` }, icon("folder"), "Move to…", h("kbd", {}, "V")) : null, ...chips.map((l, i) => l && h("button", { type: "button", "aria-pressed": String(t.labels.includes(l.id)), title: `${l.name} (${i + 1})`,
+    h("div", { class: "chips" }, use.canMove() ? h("button", { type: "button", class: "into colored", onclick: () => use.chooseMove([w.now]), title: `Move to a ${use.words().place}, out of the inbox (v)` }, icon("folder"), "Move to…", h("kbd", {}, "V")) : null,
+      chips.some(Boolean) ? h("span", { class: "lead" }, use.words().sticker === "label" ? "Label:" : "Category:") : null, ...chips.map((l, i) => l && h("button", { type: "button", "aria-pressed": String(t.labels.includes(l.id)), title: `${l.name} (${i + 1})`,
       onclick: () => toggleLabel(l.id) }, use.dot(l), h("span", {}, l.name), h("kbd", {}, String(i + 1)))),
     h("button", { type: "button", onclick: use.chooseLabels, title: `All ${use.words().stickers}, or a new one (l)` }, `More ${use.words().stickers}`, h("kbd", {}, "L"))));
   // In the subject's own box, so that the subject does not move down for it.

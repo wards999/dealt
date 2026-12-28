@@ -103,7 +103,7 @@ conversation at a time. What you decide brings up the next:
 | `→` or `j` | Next mail, leaving this one as it is |
 | `←` or `k` | Back to the last mail you left as it was; what you archived or deleted since stays so |
 | `Shift+U` | Next mail, leaving this one unread |
-| `1` to `9` | Put on or take off one of the labels shown |
+| `1` to `9` | Put on or take off one of the labels shown: the ones you used last |
 | `l` | All labels, or a new one |
 | `v` | Move to a label: puts it on and takes the mail out of the inbox |
 | `r` | Reply, to the sender only |
