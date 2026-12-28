@@ -1,6 +1,7 @@
 // The settings page: the accounts, the safe senders, updates, and how the app looks. Every change of the look
 // shows at once and is kept in look.json.
 import { accountsSection } from "./accounts.js";
+import { setLetterSize } from "./letter.js";
 import { sendersSection } from "./senders.js";
 import { updatesSection } from "./updates.js";
 import { $, h, invoke, toast, errorText } from "./util.js";
@@ -14,6 +15,7 @@ const CHOICES = {
   theme: { standard: "Standard", sand: "Sand", forest: "Forest", ocean: "Ocean", lavender: "Lavender", berry: "Berry", contrast: "High contrast" },
   density: { standard: "Standard", compact: "Compact", roomy: "Roomy" },
   size: { 100: "Standard", 90: "Small", 110: "Large", 125: "Larger", 150: "Largest" },
+  letter: { 17: "Standard", 14: "Small", 20: "Large", 23: "Larger", 27: "Largest" },
   font: { standard: "Standard", arial: "Arial", verdana: "Verdana", trebuchet: "Trebuchet", calibri: "Calibri", georgia: "Georgia", mono: "Typewriter" },
   buttons: { colorful: "Colorful", plain: "Plain" },
   glow: { on: "On", off: "Off" },
@@ -21,7 +23,7 @@ const CHOICES = {
   motion: { on: "On", off: "Off" },
 };
 /** Where the standard choice is not the first to be shown. */
-const ORDER = { density: ["compact", "standard", "roomy"], size: ["90", "100", "110", "125", "150"] };
+const ORDER = { density: ["compact", "standard", "roomy"], size: ["90", "100", "110", "125", "150"], letter: ["14", "17", "20", "23", "27"] };
 
 /** With one that looks alike for computers that lack it. */
 const FONTS = {
@@ -35,7 +37,7 @@ const FONTS = {
 };
 const ACCENTS = { "#1f4fe0": "Blue", "#0b7a75": "Teal", "#1e7a3c": "Green", "#c2410c": "Orange", "#c62828": "Red", "#b4237f": "Pink", "#6d28d9": "Purple", "#ffd43b": "Yellow" };
 
-const first = (name) => name === "size" ? "100" : Object.keys(CHOICES[name])[0];
+const first = (name) => ({ size: "100", letter: "17" })[name] ?? Object.keys(CHOICES[name])[0];
 const standard = () => ({ ...Object.fromEntries(Object.keys(CHOICES).map((name) => [name, first(name)])), accent: "" });
 let look = standard();
 
@@ -74,6 +76,7 @@ function apply() {
   set("--display", font);
   set("--accent", look.accent);
   set("--on-accent", look.accent && textOn(look.accent));
+  setLetterSize(Number(look.letter));
   for (const frame of document.querySelectorAll(".plain-mail iframe")) if (frame.contentDocument?.body) matchLook(frame.contentDocument);
   return invoke("apply_look", { mode: look.mode, zoom: look.size / 100 }).catch((e) => toast(errorText(e)));
 }
@@ -138,6 +141,7 @@ export function openSettings() {
         h("div", { class: "options accents" }, choice("accent", "", "From the theme"), ...accents, h("label", { class: "own" }, own, "Your own…"))),
       section("Density", "density", "How much fits on the screen."),
       section("Size of everything", "size"),
+      section("Size of mail text", "letter", "For the mails you read and write, on top of the size above. Newsletters keep their own design."),
       section("Font", "font", null, h("div", { class: "options" }, ...fonts)),
       section("Action buttons", "buttons"),
       section("Preview line in lists", "preview"),

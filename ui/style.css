@@ -482,7 +482,7 @@ button.colored { display: flex; align-items: center; gap: 8px; padding: 4px 14px
 .fields label:focus-within { border-color: var(--text); }
 .fields option { background: var(--panel); }
 #compose-body { flex: 1; overflow-y: auto; padding: 14px 22px; }
-#editor { min-height: 120px; outline: none; overflow-wrap: anywhere; font-size: 17px; }
+#editor { min-height: 120px; outline: none; overflow-wrap: anywhere; font-size: var(--letter, 17px); }
 #editor a { color: var(--link); }
 #editor img { max-width: 100%; vertical-align: bottom; }
 #quote-row { margin-top: 14px; color: var(--quiet); }

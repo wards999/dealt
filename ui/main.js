@@ -6,6 +6,7 @@ import { openPalette } from "./palette.js";
 import { calendar, dayName, drawCalendar, loadDays, onSomeDay, sameDay, searchFor, showToday, turnWeek } from "./calendar.js";
 import { markPlaces, setUpDragging } from "./drag.js";
 import { dropWork, labelNow, moveNow, setUpWork, startWork, workChanged, workKey, working } from "./work.js";
+import { sizeLetter } from "./letter.js";
 import { setUpLayout } from "./layout.js";
 import { setUpAccounts } from "./accounts.js";
 import { openSettings, matchLook, setUpSettings } from "./settings.js";
@@ -1395,7 +1396,7 @@ async function showBody(m, place, allowImages) {
     return;
   }
   const mail = h("div", { class: "mail" });
-  mail.append(mailFrame(body.document, { onKey: keys, onReady: (doc, fit) => { enlarge(doc); asPlain(doc, mail); foldQuote(doc, mail, fit); clickablePhotos(doc, m, body.photos); } }));
+  mail.append(mailFrame(body.document, { onKey: keys, onReady: (doc, fit) => { sizeLetter(doc); asPlain(doc, mail); foldQuote(doc, mail, fit); clickablePhotos(doc, m, body.photos); } }));
   place.replaceChildren(...imageNotice(m, body, (allow) => showBody(m, place, allow)), mail);
 }
 
@@ -1418,37 +1419,6 @@ function imageNotice(m, body, again) {
   return [h("div", { class: "notice" }, h("span", {}, [why, left].filter(Boolean).join(" ")),
     button("Show pictures", () => again(true)),
     ...(body.trusted && !body.always ? [button("Always show from this sender", () => always(true))] : []))];
-}
-
-const LETTER_PX = 17;
-
-/**
- * Makes the text of letters comfortable to read, also where the sender's mail program gave it a small size, keeping
- * larger and smaller parts in proportion. Newsletters, whose text sits in tables, stay as they were designed.
- */
-function enlarge(doc) {
-  const { body } = doc;
-  const style = (el) => doc.defaultView.getComputedStyle(el);
-  const size = new Map([body, ...body.querySelectorAll("*")].map((el) => [el, parseFloat(style(el).fontSize)]));
-  // What most of the letter is written in becomes the size to read; the rest follows.
-  const written = new Map();
-  let [all, inTables] = [0, 0];
-  const texts = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-  while (texts.nextNode()) {
-    const [parent, length] = [texts.currentNode.parentElement, texts.currentNode.data.trim().length];
-    if (parent.closest("style, title")) continue;
-    const px = size.get(parent);
-    written.set(px, (written.get(px) ?? 0) + length);
-    all += length;
-    if (parent.closest("table")) inTables += length;
-  }
-  if (inTables * 2 > all) return;
-  const main = [...written].reduce((a, b) => b[1] > a[1] ? b : a, [0, 0])[0];
-  if (!main || main >= LETTER_PX) return;
-  for (const [el, px] of size) el.style.setProperty("font-size", `${px * LETTER_PX / main}px`, "important");
-  // A fixed line height was meant for the smaller text.
-  const tight = [...size.keys()].filter((el) => parseFloat(style(el).lineHeight) < parseFloat(style(el).fontSize) * 1.2);
-  for (const el of tight) el.style.setProperty("line-height", "1.4", "important");
 }
 
 /** Mail without a design of its own takes on the app's colors. */

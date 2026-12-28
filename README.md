@@ -42,7 +42,7 @@ dividers to change the column widths, or double-click one to reset it. The width
 are kept in `layout.json` in the app's settings folder.
 
 **Settings** (at the bottom of the sidebar, or Ctrl+,) changes light or dark, theme,
-main color, density, size, font, colored buttons, preview lines, glow and animations.
+main color, density, size, mail text size, font, colored buttons, preview lines, glow and animations.
 Everything shows at once and is kept in `look.json` in the same folder.
 
 ## Home
