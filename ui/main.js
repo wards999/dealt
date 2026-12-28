@@ -469,7 +469,7 @@ function drawList(note) {
   const pile = atHome() || atCalendar() || view === "drafts" && !search ? [] : threads.filter((t) => !t.only_draft);
   $("list-head").replaceChildren(...(pile.length ? [h("h2", {}, title()), button("Work through", workHere, "w")] : []));
   if (dayShown) $("list-head").prepend(h("button", { type: "button", class: "back", title: "Back to the week (Esc)", "aria-label": "Back to the week", onclick: leaveDay }, icon("previous")));
-  $("threads").replaceChildren(...(atCalendar() ? drawCalendar({ row, marks, person: personOf, open: openThread, day: showDay, reload: () => { if (calendar.box !== null) select(calendar.box); return go("calendar"); },
+  $("threads").replaceChildren(...(atCalendar() ? drawCalendar({ row, marks, person: personOf, open: openThread, day: showDay, peek, got: takeDays, has: (id) => !!row(id), redraw: () => drawList(), failed, reload: () => { if (calendar.box !== null) select(calendar.box); return go("calendar"); },
     services: accounts.length > 1 ? accounts.map(boxName) : [], service: (t) => shown().length > 1 ? boxNameOf(t) : null })
     : !atHome() ? threads.map(drawRow) : note && !threads.length ? [] : drawHome(threads, homeMore, {
     marks, open: openThread, tags: rowTags, quick: quickActions, row: drawRow, redraw: () => drawList(),
@@ -557,6 +557,7 @@ function go(to, text = "", day = null) {
   if (to === "calendar" && view !== "calendar") { showToday(); calendar.box = null; }
   dayShown = day;
   calendar.days.clear();
+  calendar.wide = new Map();
   calendar.note = "";
   view = to;
   search = text;
@@ -574,20 +575,22 @@ function go(to, text = "", day = null) {
 const showDay = (d) => { closeThread(); go("calendar", searchFor(d), dayName.format(d)); };
 const leaveDay = () => { closeThread(); go("calendar"); };
 
+/** Takes in the mail of a day that was loaded. */
+let drawing;
+function takeDays(list) {
+  const at = threads[cursor]?.id;
+  const came = new Map(list.map((t) => [t.id, t]));
+  threads = [...threads.filter((t) => !came.has(t.id) && (onSomeDay(t.id) || t.id === open?.thread.id)), ...list];
+  cursor = threads.findIndex((t) => t.id === at);
+  drawing ??= setTimeout(() => { drawing = null; if (atCalendar()) drawList(); }, 40);
+}
+
 async function loadCalendar({ quiet = false, today = false } = {}) {
   const run = ++listRun;
-  let drawing;
   const alive = () => run === listRun;
   try {
     await loadDays({
-      alive, peek,
-      got: (list) => {
-        const at = threads[cursor]?.id;
-        const came = new Map(list.map((t) => [t.id, t]));
-        threads = [...threads.filter((t) => !came.has(t.id) && (onSomeDay(t.id) || t.id === open?.thread.id)), ...list];
-        cursor = threads.findIndex((t) => t.id === at);
-        drawing ??= setTimeout(() => { drawing = null; if (alive()) drawList(); }, 40);
-      },
+      alive, peek, got: takeDays, has: (id) => !!row(id),
     }, today);
     if (alive()) countUnread();
   } catch (e) {

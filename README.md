@@ -85,8 +85,8 @@ filling lists.
 are unread, pale ones read. Click a mail to open it, or a day to see everything from
 that day. **All mail** leaves out what you sent; **Inbox** shows only what is still
 there. `←` and `→` go 7 days back and forth, `t` goes to today. A conversation is on
-every day it got mail. Only the first eight of a day are shown, because Gmail limits
-how much an app may read per minute.
+every day it got mail. A day starts with its first eight, because Gmail limits how
+much an app may read per minute; `+37` below them shows the rest in the same place.
 
 ## New mail
 

@@ -3,6 +3,7 @@ import { h, icon, avatar, colorOf, fullDate } from "./util.js";
 
 const DAYS = 7;
 const SHOWN = 8; // Each one more costs a request per day; Gmail limits those.
+const ALL = 100; // As many as the app counts in a day.
 const AT_ONCE = 3;
 
 const midnight = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -11,9 +12,9 @@ const keyOf = (d) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 
 /**
  * `box` is the mailbox shown; null is all of them. `last` is the newest day shown; null is today, also after midnight. `days`: by
- * day, the IDs shown, how many there are, and whether even that is not all.
+ * day, the IDs shown, how many there are, and whether even that is not all. `wide`: the days shown in full, "loading" or "open".
  */
-export const calendar = { last: null, box: null, scope: "all", days: new Map(), loading: false, note: "" };
+export const calendar = { last: null, box: null, scope: "all", days: new Map(), wide: new Map(), loading: false, note: "" };
 
 export const showToday = () => { calendar.last = null; };
 /** Goes `by` weeks; not past today. */
@@ -36,6 +37,38 @@ function daysShown() {
 
 const busy = (e) => e?.kind === "api" && /rate|quota|too many/i.test(e.message);
 
+/** A day shown in full keeps the mail that was not read again. */
+function keepDay(key, found, use, all = false) {
+  const ids = found.threads.map((t) => t.id);
+  const before = !all && calendar.wide.get(key) === "open" ? calendar.days.get(key)?.ids.filter(use.has) ?? [] : [];
+  calendar.days.set(key, { ids: [...new Set([...ids, ...before])], total: found.total, more: found.more });
+}
+/** Mail left a day shown in full, so it has to be read again to know which. */
+function tooMany(key) {
+  const day = calendar.days.get(key);
+  return !day.more && day.ids.length > day.total;
+}
+
+/** Shows all of one day in its column. */
+async function unfoldDay(day, use) {
+  const { wide } = calendar;
+  const key = keyOf(day);
+  wide.set(key, "loading");
+  use.redraw();
+  try {
+    const found = await use.peek(searchFor(day), ALL);
+    if (wide !== calendar.wide) return;
+    keepDay(key, found, use, true);
+    wide.set(key, "open");
+    use.got(found.threads);
+  } catch (e) {
+    if (wide !== calendar.wide) return;
+    wide.delete(key);
+    use.redraw();
+    use.failed(e);
+  }
+}
+
 /**
  * Fills the days, newest first, or only today. `use.alive()` turns false
  * when something else is shown; `use.got(threads)` takes what arrived.
@@ -51,9 +84,14 @@ export async function loadDays(use, onlyToday = false) {
     for (let day; !failure && use.alive() && (day = queue.shift());) {
       for (let tries = 0; ; tries++) {
         try {
-          const found = await use.peek(searchFor(day), SHOWN);
+          let found = await use.peek(searchFor(day), SHOWN);
           if (!use.alive()) return;
-          calendar.days.set(keyOf(day), { ids: found.threads.map((t) => t.id), total: found.total, more: found.more });
+          keepDay(keyOf(day), found, use);
+          if (tooMany(keyOf(day))) {
+            found = await use.peek(searchFor(day), ALL);
+            if (!use.alive()) return;
+            keepDay(keyOf(day), found, use, true);
+          }
           if (!waiting) calendar.note = "";
           use.got(found.threads);
           break;
@@ -111,11 +149,21 @@ export function drawCalendar(use) {
     const rest = total - list.length;
     const count = `${total}${found?.more ? " or more" : ""} ${total === 1 ? "mail" : "mails"}`;
     const show = () => use.day(d);
-    return h("li", { class: ["day", +d === +today && "today", !found && "coming"].filter(Boolean).join(" ") },
+    const wide = calendar.wide.get(keyOf(d));
+    const fold = () => {
+      calendar.wide.delete(keyOf(d));
+      calendar.days.set(keyOf(d), { ids: list.slice(0, SHOWN).map((t) => t.id), total, more: found.more });
+      use.redraw();
+      document.querySelector(`.day[data-day="${keyOf(d)}"]`)?.scrollIntoView({ block: "nearest" });
+    };
+    return h("li", { "data-day": keyOf(d), class: ["day", +d === +today && "today", !found && "coming"].filter(Boolean).join(" ") },
       h("button", { type: "button", class: "date", disabled: !total, "aria-label": `${dayName.format(d)}, ${found ? count : "loading"}`, title: total ? `Show ${count}` : null, onclick: show },
         h("span", {}, weekday.format(d)), h("b", {}, String(d.getDate()))),
       h("ul", {}, ...list.map((t) => chip(t, use))),
-      rest > 0 ? h("button", { type: "button", class: "rest", title: `Show ${count}`, onclick: show }, `+${rest}${found.more ? " or more" : ""}`) : null);
+      // A day with more than can be shown here still opens as a list.
+      rest > 0 ? h("button", { type: "button", class: "rest", disabled: wide === "loading", title: `Show ${count}`, onclick: wide === "open" && found.more ? show : () => unfoldDay(d, use) },
+        wide === "loading" ? "Loading…" : `+${rest}${found.more ? " or more" : ""}`) : null,
+      wide === "open" && list.length > SHOWN ? h("button", { type: "button", class: "rest", onclick: fold }, "Show fewer") : null);
   };
   return [
     h("li", { class: "span" }, h("h2", {}, calendar.last ? span.formatRange(days[0], days.at(-1)) : "Last 7 days"),
