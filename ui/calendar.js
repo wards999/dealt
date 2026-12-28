@@ -3,6 +3,7 @@ import { h, icon, avatar, colorOf, fullDate } from "./util.js";
 
 const DAYS = 7;
 const SHOWN = 8; // Each one more costs a request per day; Gmail limits those.
+const LOT = 20; // How many more a click shows.
 const ALL = 100; // As many as the app counts in a day.
 const AT_ONCE = 3;
 
@@ -12,7 +13,7 @@ const keyOf = (d) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 
 /**
  * `box` is the mailbox shown; null is all of them. `last` is the newest day shown; null is today, also after midnight. `days`: by
- * day, the IDs shown, how many there are, and whether even that is not all. `wide`: the days shown in full, "loading" or "open".
+ * day, the IDs shown, how many there are, and whether even that is not all. `wide`: the days that show more than the first few: "loading", "slow" or "open".
  */
 export const calendar = { last: null, box: null, scope: "all", days: new Map(), wide: new Map(), loading: false, note: "" };
 
@@ -37,32 +38,43 @@ function daysShown() {
 
 const busy = (e) => e?.kind === "api" && /rate|quota|too many/i.test(e.message);
 
-/** A day shown in full keeps the mail that was not read again. */
+/** A day that shows more keeps the mail that was not read again. */
 function keepDay(key, found, use, all = false) {
   const ids = found.threads.map((t) => t.id);
-  const before = !all && calendar.wide.get(key) === "open" ? calendar.days.get(key)?.ids.filter(use.has) ?? [] : [];
+  const before = !all && calendar.wide.has(key) ? calendar.days.get(key)?.ids.filter(use.has) ?? [] : [];
   calendar.days.set(key, { ids: [...new Set([...ids, ...before])], total: found.total, more: found.more });
 }
-/** Mail left a day shown in full, so it has to be read again to know which. */
+/** Mail left a day that shows more, so it has to be read again to know which. */
 function tooMany(key) {
   const day = calendar.days.get(key);
   return !day.more && day.ids.length > day.total;
 }
 
-/** Shows all of one day in its column. */
+/** Shows the next lot of one day in its column. They come in a few at a time, because Gmail's limit can make them take a while. */
 async function unfoldDay(day, use) {
   const { wide } = calendar;
   const key = keyOf(day);
+  const wanted = () => wide === calendar.wide && wide.has(key);
+  const become = (state) => { if (wanted()) { wide.set(key, state); use.redraw(); } };
   wide.set(key, "loading");
   use.redraw();
   try {
-    const found = await use.peek(searchFor(day), ALL);
-    if (wide !== calendar.wide) return;
-    keepDay(key, found, use, true);
-    wide.set(key, "open");
-    use.got(found.threads);
+    let show = calendar.days.get(key).ids.filter(use.has).length;
+    for (let until = Math.min(show + LOT, ALL); show < until;) {
+      show = Math.min(show + SHOWN, until);
+      const slow = setTimeout(become, 4000, "slow");
+      // What was read before costs nothing.
+      const found = await use.peek(searchFor(day), show).finally(() => clearTimeout(slow));
+      if (!wanted()) return;
+      until = Math.min(until, found.total);
+      if (show >= found.total && !found.more) found.total = found.threads.length;
+      if (show >= until) wide.set(key, "open");
+      keepDay(key, found, use, true);
+      use.got(found.threads);
+    }
+    become("open");
   } catch (e) {
-    if (wide !== calendar.wide) return;
+    if (!wanted()) return;
     wide.delete(key);
     use.redraw();
     use.failed(e);
@@ -161,9 +173,10 @@ export function drawCalendar(use) {
         h("span", {}, weekday.format(d)), h("b", {}, String(d.getDate()))),
       h("ul", {}, ...list.map((t) => chip(t, use))),
       // A day with more than can be shown here still opens as a list.
-      rest > 0 ? h("button", { type: "button", class: "rest", disabled: wide === "loading", title: `Show ${count}`, onclick: wide === "open" && found.more ? show : () => unfoldDay(d, use) },
-        wide === "loading" ? "Loading…" : `+${rest}${found.more ? " or more" : ""}`) : null,
-      wide === "open" && list.length > SHOWN ? h("button", { type: "button", class: "rest", onclick: fold }, "Show fewer") : null);
+      rest > 0 && (wide === "loading" || wide === "slow") ? h("p", { class: "rest", role: "status" }, "Loading…", wide === "slow" ? h("small", {}, "Gmail limits how much can be read per minute.") : null)
+        : rest > 0 ? h("button", { type: "button", class: "rest", title: list.length >= ALL ? `Show ${count}` : `Show ${Math.min(rest, LOT)} more here`, onclick: list.length >= ALL ? show : () => unfoldDay(d, use) },
+          `${rest > LOT ? `+${LOT} of ${rest}` : `+${rest}`}${found.more ? " or more" : ""}`) : null,
+      wide && list.length > SHOWN ? h("button", { type: "button", class: "rest", onclick: fold }, "Show fewer") : null);
   };
   return [
     h("li", { class: "span" }, h("h2", {}, calendar.last ? span.formatRange(days[0], days.at(-1)) : "Last 7 days"),
