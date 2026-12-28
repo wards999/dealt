@@ -34,13 +34,13 @@ export function startWork({ name, ids, total = null, paged = false, takes = () =
 /** What other mail programs leave behind when they use Gmail. */
 const LEFTOVER = /^(\[(gmail|google mail|imap)\]|\$)/i;
 
-/** The labels put on last, then those most used in this mail. The rest only if all fit. */
+/** The labels put on last, then those most used in this mail, then the others by name. */
 function usual(threads) {
   const [all, used] = [use.labels(), use.usedLabels()];
   const count = (l) => threads.filter((t) => t.labels.includes(l.id)).length;
   const last = (l) => used.includes(l.id) ? used.indexOf(l.id) : Infinity;
   return all.map((l) => ({ id: l.id, last: last(l), count: count(l), leftover: LEFTOVER.test(l.name) }))
-    .filter((l) => l.last < Infinity || !l.leftover && (l.count || all.length <= CHIPS))
+    .filter((l) => l.last < Infinity || !l.leftover)
     .sort((a, b) => a.last === b.last ? b.count - a.count : a.last - b.last).slice(0, CHIPS).map((l) => l.id);
 }
 
