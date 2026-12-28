@@ -69,6 +69,9 @@ You can also drag mail from the list onto a label, **Inbox** or **Bin** in the
 sidebar. Tick several first to drag them together. Shift+click ticks everything
 from the last one ticked to there, Ctrl+click ticks one more.
 
+With a mail open beside a list, **Archive**, **Bin**, **Move to…** and **Mark unread** go on to
+the next one. On the home screen that is the next in the same part; after its last one the mail closes.
+
 In a wide window, **Work through** shows the next mails at the right and the ones you dealt
 with at the left. Click one to go to it; what you did with it is undone first.
 

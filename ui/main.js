@@ -1,9 +1,9 @@
 import { $, h, invoke as call, toast, errorText, shortDate, fullDate, fileSize, mailFrame, icon, unreadMark, avatar, colorOf, shortcut } from "./util.js";
 import { compose, editDraft, flushDrafts, leaveDock, setUpCompose, setComposeAccounts } from "./compose.js";
 import { viewPhotos } from "./viewer.js";
-import { drawHome, PLACES, unfold } from "./home.js";
+import { drawHome, partOf, PLACES, unfold } from "./home.js";
 import { openPalette } from "./palette.js";
-import { calendar, dayName, drawCalendar, loadDays, onSomeDay, searchFor, showToday, turnWeek } from "./calendar.js";
+import { calendar, dayName, drawCalendar, loadDays, onSomeDay, sameDay, searchFor, showToday, turnWeek } from "./calendar.js";
 import { markPlaces, setUpDragging } from "./drag.js";
 import { dropWork, labelNow, moveNow, setUpWork, startWork, workChanged, workKey, working } from "./work.js";
 import { setUpLayout } from "./layout.js";
@@ -456,6 +456,8 @@ function drawRow(t) {
     quickActions(t));
 }
 
+const isFresh = (t) => t.in_inbox && fresh.get(t.id) === t.last_message_id;
+
 function drawList(note) {
   // Until the first answer there is nothing to say about home.
   $("threads").classList.toggle("home", atHome());
@@ -471,7 +473,7 @@ function drawList(note) {
     : !atHome() ? threads.map(drawRow) : note && !threads.length ? [] : drawHome(threads, homeMore, {
     marks, open: openThread, tags: rowTags, quick: quickActions, row: drawRow, redraw: () => drawList(),
     reply: answer, archive: (ids) => act("archive", ids), inbox: () => go("inbox"), work: workFrom, workInbox, workNew, counts,
-    fresh: (t) => t.in_inbox && fresh.get(t.id) === t.last_message_id,
+    fresh: isFresh, isOpen: (t) => t.id === (open?.thread.id ?? opening),
   })));
   for (const el of $("threads").querySelectorAll("[data-id]")) el.draggable = true;
   $("more").hidden = !next;
@@ -529,19 +531,23 @@ function dropRows(ids) {
   cursor = now === -1 ? Math.min(cursor, threads.length - 1) : now;
 }
 
-/** What to read when the open conversation leaves the list beside it: the one below, else above. */
+/**
+ * What to read when done with the open conversation beside a list: the one below, else above. On the home screen from
+ * the same part, in the week from the same day. To be asked before anything about the conversation changes.
+ */
 function nextAfter(gone) {
-  const beside = $("list-pane").getClientRects().length && !atHome() && !atCalendar() && !working();
-  const at = threads.findIndex((t) => t.id === (open?.thread.id ?? opening));
-  if (!beside || at === -1) return null;
+  const now = row(open?.thread.id ?? opening);
+  if (!now || !$("list-pane").getClientRects().length || working()) return null;
+  const list = atHome() ? partOf(now, threads, isFresh) : atCalendar() ? sameDay(now.id).map(row).filter(Boolean) : threads;
+  const at = list.indexOf(now);
   const stays = (t) => !gone.has(t.id) && !t.only_draft;
-  return threads.slice(at).find(stays) ?? threads.slice(0, at).findLast(stays) ?? null;
+  return list.slice(at + 1).find(stays) ?? list.slice(0, Math.max(at, 0)).findLast(stays) ?? null;
 }
 
 function readNext(next) {
   if (!next) return closeThread();
   openThread(next);
-  $("threads").querySelector(".row.cursor")?.scrollIntoView({ block: "nearest" });
+  $("threads").querySelector(".cursor")?.scrollIntoView({ block: "nearest" });
 }
 
 function go(to, text = "", day = null) {
@@ -808,6 +814,10 @@ async function act(action, ids = targets(), quiet = false) {
   }
   const before = list.map((t) => ({ ...t }));
   const place = search ? "" : view;
+  const leaves = action === "trash" || (action === "archive" && onlyInbox()) || (DONE[action] && (place === "trash" || place === "spam"));
+  const gone = new Set(list.map((t) => t.id));
+  const reading = gone.has(open?.thread.id ?? opening);
+  const next = reading && (leaves || action === "mark_unread") ? nextAfter(gone) : null;
 
   for (const t of list) {
     if (action === "star" || action === "unstar") t.starred = action === "star";
@@ -815,16 +825,11 @@ async function act(action, ids = targets(), quiet = false) {
     if (action === "archive" || action === "trash") t.in_inbox = false;
     if (action === "move_to_inbox" || action === "untrash") t.in_inbox = true;
   }
-  const leaves = action === "trash" || (action === "archive" && onlyInbox()) || (DONE[action] && (place === "trash" || place === "spam"));
-  const gone = new Set(list.map((t) => t.id));
-  const reading = gone.has(open?.thread.id ?? opening);
-  const next = leaves && reading ? nextAfter(gone) : null;
   if (leaves) dropRows(gone);
   if (DONE[action] || action === "mark_read") dealtWith([...gone]);
   if (DONE[action]) for (const id of gone) checked.delete(id);
   if (reading) {
-    if (leaves) readNext(next);
-    else if (action === "mark_unread") closeThread();
+    if (leaves || action === "mark_unread") readNext(next);
     else drawThreadBar();
   }
   drawList();
@@ -1063,6 +1068,8 @@ async function setLabels(chosen, add, remove, quiet = false, done = null) {
   }
   if (!back.size) return null;
   const ids = new Set(list.map((t) => t.id));
+  const reading = ids.has(open?.thread.id ?? opening);
+  const next = reading ? nextAfter(ids) : null;
   for (const t of list) t.labels = [...new Set([...t.labels, ...add])].filter((l) => !remove.includes(l));
   if (open && ids.has(open.thread.id)) open.summary.labels = list.find((t) => t.id === open.thread.id).labels;
   const leavesInbox = remove.includes("INBOX");
@@ -1072,8 +1079,6 @@ async function setLabels(chosen, add, remove, quiet = false, done = null) {
   }
   if (add.includes("INBOX")) for (const t of list) t.in_inbox = true;
   if (!search && (remove.includes(labelId()) && (done || !working()) || leavesInbox && onlyInbox())) {
-    const reading = ids.has(open?.thread.id ?? opening);
-    const next = reading ? nextAfter(ids) : null;
     dropRows(ids);
     if (reading) readNext(next);
   }
@@ -1552,7 +1557,7 @@ function keys(e) {
   if (!run) return;
   e.preventDefault();
   // The next one opens after each of these: a key held down must not go through the list.
-  if (e.repeat && ["e", "#", "Delete"].includes(e.key)) return;
+  if (e.repeat && ["e", "#", "Delete", "U"].includes(e.key)) return;
   run();
 }
 

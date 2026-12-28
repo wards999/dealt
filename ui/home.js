@@ -67,9 +67,19 @@ function group(place, list, use) {
 
 const heading = (text) => h("li", { class: "heading" }, h("h2", {}, text));
 
+const arrivals = (threads, fresh) => threads.filter(fresh).sort((a, b) => (b.place === "reply") - (a.place === "reply") || b.date_ms - a.date_ms);
+
+/** The part of the home screen a conversation is in, as shown there. */
+export function partOf(t, threads, fresh) {
+  const arrived = arrivals(threads, fresh);
+  return arrived.includes(t) ? arrived : threads.filter((x) => x.place === t.place && !arrived.includes(x));
+}
+
 /** Returns the list's contents. */
 export function drawHome(threads, more, use) {
-  const arrived = threads.filter(use.fresh).sort((a, b) => (b.place === "reply") - (a.place === "reply") || b.date_ms - a.date_ms);
+  const arrived = arrivals(threads, use.fresh);
+  // The open one is always among those shown.
+  const shown = Math.max(NEW_SHOWN, arrived.findIndex(use.isOpen) + 1);
   const at = (place) => threads.filter((t) => t.place === place && !arrived.includes(t));
   const [reply, waiting] = [at("reply"), at("waiting")];
   const people = new Set(reply.map((t) => t.sender?.email.toLowerCase())).size;
@@ -82,8 +92,8 @@ export function drawHome(threads, more, use) {
     h("li", { class: "starts" },
       unread ? h("button", { type: "button", class: "primary", onclick: use.workNew }, "Go through the new ones") : null,
       use.counts.total ? h("button", { type: "button", class: unread ? null : "primary", onclick: use.workInbox }, `Work through the whole inbox · ${use.counts.total}`) : null),
-    ...arrived.slice(0, allNew ? undefined : NEW_SHOWN).map((t) => newTile(t, use, sized(arrived))),
-    arrived.length > NEW_SHOWN ? h("li", { class: "end" }, h("button", { type: "button", onclick: () => { allNew = !allNew; use.redraw(); } }, allNew ? "Show fewer" : `Show ${arrived.length - NEW_SHOWN} more`)) : null,
+    ...arrived.slice(0, allNew ? undefined : shown).map((t) => newTile(t, use, sized(arrived))),
+    arrived.length > (allNew ? NEW_SHOWN : shown) ? h("li", { class: "end" }, h("button", { type: "button", onclick: () => { allNew = !allNew; use.redraw(); } }, allNew ? "Show fewer" : `Show ${arrived.length - shown} more`)) : null,
     ...(reply.length ? [heading(people === 1 ? "Reply to 1 person" : `Reply to ${people} people`)] : []),
     ...reply.map((t) => tile(t, use, sized(reply))),
     ...(waiting.length ? [heading(waiting.length === 1 ? "Waiting for 1 answer" : `Waiting for ${waiting.length} answers`), ...waiting.map((t) => tile(t, use, sized(waiting)))] : []),

@@ -76,7 +76,8 @@ export async function loadDays(use, onlyToday = false) {
   if (failure) throw failure;
 }
 
-/** Whether a conversation is on any day shown. */
+/** The conversations shown on the same day as this one, and whether it is on any day shown. */
+export const sameDay = (id) => [...calendar.days.values()].find((d) => d.ids.includes(id))?.ids ?? [];
 export const onSomeDay = (id) => [...calendar.days.values()].some((d) => d.ids.includes(id));
 
 const span = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long" });
