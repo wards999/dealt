@@ -13,7 +13,8 @@ use mailcore::message::Thread;
 use mailcore::mock::MockTransport;
 use mailcore::transport::{http_client, Endpoints, GmailTransport};
 use mailcore::triage::{Choices, Home, Place};
-use mailcore::{files, files::safe_name, html, outlook, update, Error, Result};
+use mailcore::outlook::{GraphTransport, SHARED_ID};
+use mailcore::{files, files::safe_name, html, update, Error, Result};
 use mailcore::html::ImageRef;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -52,6 +53,7 @@ pub struct Status {
     closed: Vec<Closed>,
     /// The address that opens first.
     first: Option<String>,
+    /// The application ID for Outlook: the user's own or the one in the app.
     outlook_id: Option<String>,
 }
 
@@ -87,9 +89,34 @@ async fn open_gmail(saved: &Saved, access: Option<(String, Instant)>) -> Result<
     connect("Gmail", transport).await
 }
 
+/// Also keeps the newest sign-in in `saved`, as Microsoft replaces it all the time.
+async fn open_outlook(saved: &Arc<Mutex<Saved>>, access: Option<(String, Instant)>) -> Result<Mailbox> {
+    let now = saved.lock().unwrap().clone();
+    let (newest, old) = (saved.clone(), now.clone());
+    // By its first sign-in: only what belongs to this one is replaced, and
+    // nothing comes back after signing out.
+    let last = Mutex::new(old.refresh_token);
+    let renewed = move |token: &str| {
+        let mut newest = newest.lock().unwrap();
+        newest.refresh_token = token.into();
+        let mut last = last.lock().unwrap();
+        // If it cannot be saved, the one before it still works for a while.
+        let _ = keychain::renew(&last, &newest);
+        *last = token.into();
+    };
+    connect("Outlook", GraphTransport::new(now.client, now.refresh_token, access, Box::new(renewed))?).await
+}
+
+async fn open_with(saved: Saved) -> Result<Mailbox> {
+    if saved.outlook { open_outlook(&Arc::new(Mutex::new(saved)), None).await } else { open_gmail(&saved, None).await }
+}
+
+const fn service(outlook: bool) -> &'static str {
+    if outlook { "Outlook" } else { "Gmail" }
+}
+
 async fn open_saved(email: &str) -> Result<Mailbox> {
-    let saved = keychain::account(email)?.ok_or_else(|| Error::SignedOut("Please sign in again.".into()))?;
-    open_gmail(&saved, None).await
+    open_with(keychain::account(email)?.ok_or_else(|| Error::SignedOut("Please sign in again.".into()))?).await
 }
 
 /// Opens every mailbox with a saved sign-in, apart from one that is `open`
@@ -106,15 +133,15 @@ async fn open_all(app: &App, open: Option<Mailbox>) -> Result<()> {
         match result {
             None => mailboxes.extend(open.take()),
             Some(Ok(m)) => mailboxes.push(m),
-            Some(Err(error)) => closed.push(Closed { email, error }),
+            Some(Err(error)) => closed.push(Closed { service: service(keychain::account(&email)?.is_some_and(|s| s.outlook)), email, error }),
         }
     }
-    if let (true, Some(c)) = (mailboxes.is_empty(), closed.first()) {
-        return Err(c.error.clone());
+    let none = if mailboxes.is_empty() { closed.first().map(|c| c.error.clone()) } else { None };
+    if none.is_none() {
+        app.set_mailboxes(mailboxes, false);
     }
-    app.set_mailboxes(mailboxes, false);
     *app.closed.lock().unwrap() = closed;
-    Ok(())
+    none.map_or(Ok(()), Err)
 }
 
 /// Earlier versions kept a single sign-in without its address.
@@ -171,8 +198,12 @@ pub async fn status(app: Shared<'_>) -> Result<Status> {
         has_sign_in: !saved.is_empty() || keychain::old_sign_in()?.is_some(),
         closed: app.closed.lock().unwrap().clone(),
         first,
-        outlook_id: keychain::outlook_id()?,
+        outlook_id: outlook_id()?,
     })
+}
+
+fn outlook_id() -> Result<Option<String>> {
+    Ok(keychain::outlook_id()?.or(SHARED_ID.map(String::from)))
 }
 
 #[tauri::command]
@@ -202,26 +233,47 @@ pub async fn choose_client_file(window: WebviewWindow) -> Result<bool> {
     Ok(true)
 }
 
-/// Adds a Gmail mailbox, or signs in again to one that is there. The user does
-/// it in the browser.
+/// Adds a mailbox, or signs in again to one that is there. The user does it in
+/// the browser. `id` is an application ID for Outlook that was just made; it is
+/// kept once it works.
 #[tauri::command]
-pub async fn sign_in(app: Shared<'_>, window: WebviewWindow, email: Option<String>) -> Result<Status> {
+pub async fn sign_in(app: Shared<'_>, window: WebviewWindow, email: Option<String>, outlook: Option<bool>, id: Option<String>) -> Result<Status> {
     // Signing in again needs the client that mailbox was added with.
-    let own = email.as_deref().map(keychain::account).transpose()?.flatten().map(|s| s.client);
+    let own = email.as_deref().map(keychain::account).transpose()?.flatten();
+    let outlook = own.as_ref().map_or(outlook == Some(true), |s| s.outlook);
     let client = match own {
-        Some(c) => c,
+        Some(s) => s.client,
+        None if outlook => {
+            let id = id.clone().map_or_else(outlook_id, |id| Ok(Some(id)))?;
+            ClientConfig::from_microsoft_id(&id.ok_or_else(|| Error::invalid("Outlook needs an application ID first"))?)?
+        }
         None => keychain::client()?.ok_or_else(|| Error::invalid("Choose the client file from Google first"))?,
     };
+    let (service, token_url) = if outlook { (&auth::MICROSOFT, auth::MICROSOFT_TOKEN_URL) } else { (&auth::GOOGLE, auth::TOKEN_URL) };
     let http = http_client()?;
-    let attempt = SignIn::start(&auth::GOOGLE).await?;
+    let attempt = SignIn::start(service).await?;
     open::that_detached(attempt.url(&client)).map_err(|e| Error::invalid(format!("Could not open the browser: {e}")))?;
     let tokens = tokio::select! {
-        tokens = attempt.finish(&http, auth::TOKEN_URL, &client, SIGN_IN_LIMIT) => tokens?,
+        tokens = attempt.finish(&http, token_url, &client, SIGN_IN_LIMIT) => tokens?,
         _ = app.stop_sign_in.notified() => return Err(Error::invalid("The sign-in was cancelled")),
     };
-    let saved = Saved { client, refresh_token: tokens.refresh_token.expect("finish checks this") };
-    let mailbox = open_gmail(&saved, Some((tokens.access_token, tokens.expires))).await?;
-    keychain::save_account(&mailbox.client.me.email, &saved)?;
+    let saved = Arc::new(Mutex::new(Saved { outlook, client, refresh_token: tokens.refresh_token.expect("finish checks this") }));
+    let access = Some((tokens.access_token, tokens.expires));
+    let mailbox = if outlook {
+        open_outlook(&saved, access).await?
+    } else {
+        let saved = saved.lock().unwrap().clone();
+        open_gmail(&saved, access).await?
+    };
+    let address = &mailbox.client.me.email;
+    // A Microsoft account can go by a Gmail address, and mailboxes are kept by address.
+    if keychain::account(address)?.is_some_and(|s| s.outlook != outlook) {
+        return Err(Error::invalid(format!("{address} is already here with {}. The app can have each address only once.", self::service(!outlook))));
+    }
+    keychain::save_account(address, &saved.lock().unwrap())?;
+    if let (true, Some(id)) = (outlook, id) {
+        keychain::save_outlook_id(&id)?;
+    }
     if app.sample.load(Ordering::SeqCst) || app.mailboxes().iter().all(|m| m.ended) {
         open_all(&app, Some(mailbox)).await?;
     } else {
@@ -256,7 +308,7 @@ pub async fn open_first(app: Shared<'_>, email: String) -> Result<Status> {
 }
 
 /// Signs out of one mailbox; without an address, leaves the sample mailboxes.
-/// Returns a warning when Google could not be told.
+/// Returns what the user should know about the app's access, if anything.
 #[tauri::command]
 pub async fn sign_out(app: Shared<'_>, email: Option<String>) -> Result<Option<String>> {
     if !app.outbox.is_idle() {
@@ -272,7 +324,9 @@ pub async fn sign_out(app: Shared<'_>, email: Option<String>) -> Result<Option<S
     let mut warning = None;
     if !sample {
         if let Some(saved) = keychain::account(&email)? {
-            if auth::revoke(&http_client()?, &saved.refresh_token).await.is_err() {
+            if saved.outlook {
+                warning = Some("Signed out here. Microsoft still lists the app’s access. You can remove it at account.live.com/consent/Manage.".into());
+            } else if auth::revoke(&http_client()?, &saved.refresh_token).await.is_err() {
                 warning = Some(
                     "Signed out here, but Google could not be told. You can remove the app’s access at myaccount.google.com/connections.".into(),
                 );
@@ -329,25 +383,6 @@ pub async fn install_update(app: Shared<'_>, handle: AppHandle) -> Result<bool> 
         crate::finish(&handle);
     }
     Ok(restart)
-}
-
-/// Signs in to Outlook in the browser and lists the folders, to see whether the
-/// application ID works. Keeps the ID if it does, and nothing else.
-#[tauri::command]
-pub async fn check_outlook(app: Shared<'_>, window: WebviewWindow, id: String) -> Result<Vec<String>> {
-    let config = ClientConfig::from_microsoft_id(&id)?;
-    let work = async {
-        let attempt = SignIn::start(&auth::MICROSOFT).await?;
-        open::that_detached(attempt.url(&config)).map_err(|e| Error::invalid(format!("Could not open the browser: {e}")))?;
-        outlook::check(&http_client()?, attempt, &config, SIGN_IN_LIMIT).await
-    };
-    let folders = tokio::select! {
-        result = work => result.map_err(|e| Error::invalid(outlook::explain(e)))?,
-        _ = app.stop_sign_in.notified() => return Err(Error::invalid("The sign-in was cancelled")),
-    };
-    keychain::save_outlook_id(&config.client_id)?;
-    let _ = window.set_focus();
-    Ok(folders.into_iter().map(|f| f.display_name).collect())
 }
 
 #[tauri::command]

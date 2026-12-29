@@ -9,9 +9,9 @@ pub enum Error {
     /// The saved sign-in no longer works; the user has to sign in again.
     #[error("{0}")]
     SignedOut(String),
-    #[error("Could not reach Google: {0}")]
+    #[error("Could not reach the mail service: {0}")]
     Network(String),
-    #[error("Gmail refused the request: {0}")]
+    #[error("The mail service refused the request: {0}")]
     Api(String),
     /// The connection failed after the message was handed over, so it may or
     /// may not have gone out. Never retried automatically.

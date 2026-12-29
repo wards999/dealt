@@ -38,7 +38,6 @@ fn main() {
             commands::sign_out,
             commands::reopen,
             commands::open_first,
-            commands::check_outlook,
             commands::open_page,
             commands::version,
             commands::check_update,

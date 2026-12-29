@@ -19,7 +19,13 @@ fn failed(e: keyring::Error) -> Error {
     Error::invalid(format!("Could not use the system keychain: {e}"))
 }
 
-fn read(name: &str) -> Result<Option<String>> {
+/// Windows allows 1,280 characters in one entry, and Microsoft's sign-ins can be
+/// longer. Those are cut up into further entries.
+const LIMIT: usize = if cfg!(windows) { 1200 } else { usize::MAX };
+/// Starts an entry that only says where its parts are.
+const PARTS: &str = "\u{1}parts ";
+
+fn read_entry(name: &str) -> Result<Option<String>> {
     match keyring::Entry::new(SERVICE, name).and_then(|e| e.get_password()) {
         Ok(value) => Ok(Some(value)),
         Err(keyring::Error::NoEntry) => Ok(None),
@@ -27,10 +33,42 @@ fn read(name: &str) -> Result<Option<String>> {
     }
 }
 
+fn write_entry(name: &str, value: &str) -> Result<()> {
+    keyring::Entry::new(SERVICE, name).and_then(|e| e.set_password(value)).map_err(failed)
+}
+
+/// The names of the parts an entry is made of, if it is.
+fn parts(name: &str, value: Option<&str>) -> Vec<String> {
+    let set = value.and_then(|v| v.strip_prefix(PARTS)).and_then(|v| v.split_once(' '));
+    let Some((set, Ok(count))) = set.map(|(set, n)| (set, n.parse::<usize>())) else { return Vec::new() };
+    (0..count).map(|i| format!("{name}#{set}{i}")).collect()
+}
+
+fn read(name: &str) -> Result<Option<String>> {
+    let value = read_entry(name)?;
+    let parts = parts(name, value.as_deref());
+    if parts.is_empty() {
+        return Ok(value);
+    }
+    // As good as not there if a part is missing.
+    parts.iter().map(|p| read_entry(p)).collect()
+}
+
 fn write(name: &str, value: &str) -> Result<()> {
-    keyring::Entry::new(SERVICE, name)
-        .and_then(|e| e.set_password(value))
-        .map_err(failed)
+    let before = parts(name, read_entry(name)?.as_deref());
+    let letters: Vec<char> = value.chars().collect();
+    if letters.len() <= LIMIT {
+        write_entry(name, value)?;
+    } else {
+        // Beside the old parts, so that being cut short leaves the old value whole.
+        let set = if before.first().is_some_and(|p| p.ends_with("#a0")) { "b" } else { "a" };
+        let chunks: Vec<String> = letters.chunks(LIMIT).map(|c| c.iter().collect()).collect();
+        for (i, chunk) in chunks.iter().enumerate() {
+            write_entry(&format!("{name}#{set}{i}"), chunk)?;
+        }
+        write_entry(name, &format!("{PARTS}{set} {}", chunks.len()))?;
+    }
+    before.iter().try_for_each(|p| forget_entry(p))
 }
 
 /// Moves what is saved under the app's old name. Nothing is removed there until
@@ -71,6 +109,12 @@ pub fn save_client(config: &ClientConfig) -> Result<()> {
 }
 
 fn forget(name: &str) -> Result<()> {
+    let parts = parts(name, read_entry(name)?.as_deref());
+    forget_entry(name)?;
+    parts.iter().try_for_each(|p| forget_entry(p))
+}
+
+fn forget_entry(name: &str) -> Result<()> {
     match keyring::Entry::new(SERVICE, name).and_then(|e| e.delete_credential()) {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(failed(e)),
@@ -89,6 +133,9 @@ pub fn save_outlook_id(id: &str) -> Result<()> {
 /// works only for the account that made it.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Saved {
+    /// Not Gmail. Older versions only knew that.
+    #[serde(default)]
+    pub outlook: bool,
     pub client: ClientConfig,
     pub refresh_token: String,
 }
@@ -119,6 +166,16 @@ pub fn save_account(email: &str, saved: &Saved) -> Result<()> {
     Ok(())
 }
 
+/// Replaces a sign-in that is still the saved one.
+pub fn renew(old_token: &str, saved: &Saved) -> Result<()> {
+    for email in accounts()? {
+        if account(&email)?.is_some_and(|s| s.outlook == saved.outlook && s.refresh_token == old_token) {
+            write(&entry(&email), &serde_json::to_string(saved).expect("plain text fields"))?;
+        }
+    }
+    Ok(())
+}
+
 pub fn forget_account(email: &str) -> Result<()> {
     forget(&entry(email))?;
     let mut list = accounts()?;
@@ -136,7 +193,7 @@ pub fn put_first(email: &str) -> Result<()> {
 /// The sign-in an earlier version saved, before it knew whose it was.
 pub fn old_sign_in() -> Result<Option<Saved>> {
     Ok(match (client()?, read(TOKEN)?) {
-        (Some(client), Some(refresh_token)) => Some(Saved { client, refresh_token }),
+        (Some(client), Some(refresh_token)) => Some(Saved { outlook: false, client, refresh_token }),
         _ => None,
     })
 }
@@ -153,7 +210,7 @@ mod tests {
     #[test]
     fn each_mailbox_keeps_its_own_sign_in() {
         let client = |id: &str| ClientConfig { client_id: id.into(), client_secret: Some("s".into()) };
-        let save = |email: &str, token: &str| save_account(email, &Saved { client: client(email), refresh_token: token.into() }).unwrap();
+        let save = |email: &str, token: &str| save_account(email, &Saved { outlook: false, client: client(email), refresh_token: token.into() }).unwrap();
         let token = |email: &str| account(email).unwrap().map(|s| s.refresh_token);
         for a in accounts().unwrap() {
             forget_account(&a).unwrap();
@@ -171,6 +228,26 @@ mod tests {
         forget_account("bob@x.test").unwrap();
         forget_account("bob@x.test").unwrap();
 
+        // Longer than Windows takes, twice, then short again.
+        for token in ["é1".repeat(2000), "é2".repeat(1500), "3".into()] {
+            let saved = Saved { outlook: true, client: client("o"), refresh_token: token.clone() };
+            save_account("long@x.test", &saved).unwrap();
+            let read = account("long@x.test").unwrap().unwrap();
+            assert!(read.outlook && read.refresh_token == token);
+        }
+        for part in ["a0", "a1", "a2", "a3", "b0", "b1", "b2"] {
+            assert_eq!(read_entry(&format!("account:long@x.test#{part}")).unwrap(), None);
+        }
+        let new = Saved { outlook: true, client: client("o"), refresh_token: "4".repeat(3000) };
+        renew("other", &new).unwrap();
+        assert_eq!(token("long@x.test"), Some("3".into()));
+        renew("3", &new).unwrap();
+        assert_eq!(token("long@x.test"), Some("4".repeat(3000)));
+        forget_account("long@x.test").unwrap();
+        renew("3", &new).unwrap();
+        assert_eq!(token("long@x.test"), None, "does not come back after signing out");
+        assert_eq!(read_entry("account:long@x.test#a0").unwrap(), None);
+
         write(TOKEN, "old").unwrap();
         save_client(&client("c")).unwrap();
         assert_eq!(old_sign_in().unwrap().unwrap().refresh_token, "old");
@@ -181,7 +258,7 @@ mod tests {
         }
 
         let old = |name: &str| keyring::Entry::new(OLD_SERVICE, name).unwrap();
-        let saved = serde_json::to_string(&Saved { client: client("c"), refresh_token: "moved".into() }).unwrap();
+        let saved = serde_json::to_string(&Saved { outlook: false, client: client("c"), refresh_token: "moved".into() }).unwrap();
         old(ACCOUNTS).set_password(r#"["Cat@x.test"]"#).unwrap();
         old(&entry("cat@x.test")).set_password(&saved).unwrap();
         old(OUTLOOK).set_password("id").unwrap();

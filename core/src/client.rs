@@ -154,10 +154,10 @@ pub struct OpenedDraft {
     pub photos: Vec<InlineFile>,
 }
 
-/// Gmail's IDs are plain letters and digits. Checked because they come back
-/// from the interface and become part of an address.
+/// Gmail's IDs are plain letters and digits; Outlook's have a few signs more.
+/// Checked because they come back from the interface and become part of an address.
 fn id(value: &str) -> Result<&str> {
-    let ok = !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    let ok = !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_=~".contains(&b));
     ok.then_some(value).ok_or_else(|| Error::invalid("Unknown message"))
 }
 
@@ -171,7 +171,7 @@ impl Client {
         let profile = get("profile").await?;
         let email = profile["emailAddress"]
             .as_str()
-            .ok_or_else(|| Error::Api("Gmail did not say which account this is".into()))?
+            .ok_or_else(|| Error::Api("The mail service did not say which account this is".into()))?
             .to_string();
         let settings = get("settings/sendAs").await?;
         let me = Identity { send_as: send_as(&settings, &email), signatures: signatures(&settings), email };
@@ -350,7 +350,7 @@ impl Client {
         let color = color.map(|c| json!({"textColor": c.text, "backgroundColor": c.background}));
         let payload = Payload::Patch(json!({"color": color}));
         let answer = parse(&self.transport.call(Request { path, query: vec![], payload }).await?)?;
-        label(&answer).ok_or_else(|| Error::Api("Gmail did not confirm the new color".into()))
+        label(&answer).ok_or_else(|| Error::Api("The mail service did not confirm the new color".into()))
     }
 
     pub async fn create_label(&self, name: &str, kind: LabelKind) -> Result<Label> {
@@ -364,7 +364,7 @@ impl Client {
         }
         let payload = Payload::Post(body);
         let answer = parse(&self.transport.call(Request { path: "labels".into(), query: vec![], payload }).await?)?;
-        label(&answer).ok_or_else(|| Error::Api("Gmail did not confirm the new label".into()))
+        label(&answer).ok_or_else(|| Error::Api("The mail service did not confirm the new label".into()))
     }
 
     pub async fn inbox_counts(&self) -> Result<Counts> {
@@ -519,7 +519,7 @@ impl Client {
         let text = |v: &Value| v.as_str().map(String::from);
         match (text(&v["id"]), text(&v["message"]["id"])) {
             (Some(id), Some(message_id)) => Ok(SavedDraft { id, message_id }),
-            _ => Err(Error::Api("Gmail did not confirm the draft".into())),
+            _ => Err(Error::Api("The mail service did not confirm the draft".into())),
         }
     }
 
@@ -655,7 +655,7 @@ fn send_as(settings: &Value, email: &str) -> Vec<Address> {
 }
 
 fn parse(body: &[u8]) -> Result<Value> {
-    serde_json::from_slice(body).map_err(|_| Error::Api("Gmail sent an answer the app cannot read".into()))
+    serde_json::from_slice(body).map_err(|_| Error::Api("The mail service sent an answer the app cannot read".into()))
 }
 
 #[cfg(test)]

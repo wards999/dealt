@@ -30,7 +30,8 @@ updates** in Settings gets newer versions; the app never looks for them by itsel
 
 **Before you use it:** this is a personal project, and you need your own free Google
 client ([steps below](#1-set-up-google-once-about-ten-minutes)). It is used on Windows;
-on macOS it has only been started with its made-up mail. Outlook works only in the sample mailboxes so far.
+on macOS it has only been started with its made-up mail. Outlook is new: it has been tested against a
+pretend Microsoft, not yet with a real mailbox.
 Not made by or connected with Google or Microsoft. Gmail is a
 trademark of Google LLC.
 
@@ -247,6 +248,18 @@ asks only if that fails.
 system's temporary folder and removes it when the app closes. Only documents,
 pictures and media can be opened; save anything else.
 
+## Outlook
+
+**Settings**, **Add Outlook** connects a personal account (outlook.com, hotmail.com,
+live.com) through Microsoft Graph. It needs an application ID; [OUTLOOK.md](OUTLOOK.md)
+has the steps, and the app leads you through them.
+
+An Outlook mail is in one folder and can have several categories. **Archive** moves it
+to the Archive folder, **Move to** changes the folder, and categories mark it. What you sent stays in
+Sent. The app deletes nothing for good, apart from older versions of a draft that it has
+just saved again, and drafts you discard. After a restart, taking mail out of the bin
+puts it in the inbox, because Outlook does not say where it was before.
+
 ## Not in this version
 
 - Google Drive links for files over 25 MB, confidential mode and scheduled send.
@@ -254,5 +267,6 @@ pictures and media can be opened; save anything else.
 - Creating, renaming or deleting labels (do that in Gmail; the app
   picks it up at the next refresh), and unread counts per label.
 - Gmail's filters and settings, and snooze.
-- Outlook with a real account. [OUTLOOK.md](OUTLOOK.md) has the steps for the sign-in check.
+- With Outlook: files over 2 MB in all in one mail, work and school accounts, and remote
+  images shown by themselves for senders you chose (there is a button for each mail).
 - On macOS, saved attachments are not marked as downloaded from the internet.

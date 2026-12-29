@@ -32,6 +32,7 @@ pub struct Mailbox {
 /// A mailbox with a saved sign-in that could not be opened.
 #[derive(Clone, serde::Serialize)]
 pub struct Closed {
+    pub service: &'static str,
     pub email: String,
     pub error: Error,
 }

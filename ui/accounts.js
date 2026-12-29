@@ -1,6 +1,6 @@
 // The Accounts part of Settings: which mailboxes there are, and adding, leaving
 // and ordering them.
-import { outlookGuide, guideWorked } from "./outlook-guide.js";
+import { outlookGuide } from "./outlook-guide.js";
 import { h, invoke, avatar, errorText } from "./util.js";
 
 let use = {}; // from main.js: added, signedOut, mayLeave
@@ -40,10 +40,12 @@ async function run(work) {
 /** The user signs in in the browser; this only waits. */
 const browser = (work) => run(async () => { waiting = true; draw(); await work(); });
 
-const signIn = (email = null) => browser(async () => {
+/** Again for `email`, or for a new mailbox. `id` is an application ID that was just made. */
+const signIn = ({ email = null, outlook = false, id = null } = {}) => browser(async () => {
   const before = status;
-  const now = await invoke("sign_in", { email });
+  const now = await invoke("sign_in", { email, outlook, id });
   adding = null;
+  ownId = false;
   use.added(now);
   const known = (a) => before?.accounts.some((b) => b.email === a.email && !b.ended && !b.sample);
   const fresh = now.accounts.find((a) => !known(a));
@@ -58,24 +60,19 @@ const signOut = (email) => run(async () => {
   note = { text: warning ?? `Signed out of ${email}.` };
 });
 
-const checkOutlook = (id) => browser(async () => {
-  const folders = await invoke("check_outlook", { id });
-  guideWorked(folders);
-});
-
 function card(a) {
   const problem = a.ended ? "The sign-in has ended" : a.error ? errorText(a.error) : null;
   const again = a.ended || a.error?.kind === "signed_out";
   const many = status.accounts.length + status.closed.length > 1;
   const first = status.first?.toLowerCase() === a.email.toLowerCase();
   if (leaving === a.email) {
-    return h("li", {}, h("p", {}, h("b", {}, `Sign out of ${a.email}?`), " ", a.sample ? "It is only a sample." : "Your mail stays in Gmail. Drafts are saved first."),
+    return h("li", {}, h("p", {}, h("b", {}, `Sign out of ${a.email}?`), " ", a.sample ? "It is only a sample." : `Your mail stays in ${a.service}. Drafts are saved first.`),
       h("div", { class: "options" }, button("Stay", () => { leaving = null; draw(); }, { class: "stay" }), button("Sign out", () => signOut(a.email), { class: "primary" })));
   }
   return h("li", {}, avatar(a.email.split("@")[0].replace(/[._-]+/g, " "), a.email), h("div", { class: "who" }, h("b", {}, a.email),
-    h("span", { class: problem ? "error" : "quiet" }, [a.service ?? "Gmail", problem ?? (a.sample ? "Sample" : "Connected")].join(" · "))),
+    h("span", { class: problem ? "error" : "quiet" }, [a.service, problem ?? (a.sample ? "Sample" : "Connected")].join(" · "))),
     h("div", { class: "options" },
-      problem && (again ? button("Sign in again", () => signIn(a.email), { class: "primary", disabled: waiting ? "" : null })
+      problem && (again ? button("Sign in again", () => signIn({ email: a.email }), { class: "primary", disabled: waiting ? "" : null })
         : button("Try again", () => run(async () => use.added(await invoke("reopen", { email: a.email }))))),
       many && button(first ? "Opens first" : "Open first", () => run(() => invoke("open_first", { email: a.email })), { "aria-pressed": String(first), title: "Show this mailbox when the app starts" }),
       button("Sign out", () => { leaving = a.email; draw(); place.querySelector(".stay").focus(); }, { "aria-label": `Sign out of ${a.email}`, disabled: waiting ? "" : null })));
@@ -84,7 +81,7 @@ function card(a) {
 const chooseClient = () => run(async () => { await invoke("choose_client_file"); });
 
 function gmailSteps() {
-  const more = status.accounts.some((a) => a.service === "Gmail" && !a.sample) || status.closed.length;
+  const more = status.accounts.some((a) => a.service === "Gmail" && !a.sample) || status.closed.some((a) => a.service === "Gmail");
   return [
     h("p", {}, status.has_client ? "Your browser opens and you sign in with Google there. The app never sees your password."
       : "First choose the client file you made at Google. The README explains how. It is kept in the system keychain."),
@@ -95,12 +92,24 @@ function gmailSteps() {
   ];
 }
 
-let restarted = false; // the saved ID is not to be used any more
-const outlookSteps = () => outlookGuide({
-  saved: restarted ? null : status.outlook_id, waiting, failed: note?.bad, redraw: () => { note = null; draw(); focusStep(); }, check: checkOutlook,
+let ownId = false; // the guide was asked for, although there is an ID
+const showGuide = (on) => { ownId = on; note = null; draw(); focusStep(); };
+const outlookSteps = () => status.outlook_id && !ownId ? [
+  h("p", {}, "Your browser opens and you sign in with Microsoft there. The app never sees your password. It works with personal accounts, such as outlook.com, hotmail.com and live.com."),
+  h("div", { class: "options" }, waiting ? button("Cancel", () => invoke("cancel_sign_in")) : button("Sign in with Microsoft", () => signIn({ outlook: true }), { class: "primary" }),
+    !waiting && button("Use another application ID", () => showGuide(true), { class: "link" })),
+  waiting && h("p", { role: "status" }, "Finish signing in in your browser, then come back here."),
+].filter(Boolean) : outlookGuide({
+  waiting, failed: note?.bad, redraw: () => { note = null; draw(); focusStep(); }, signIn: (id) => signIn({ outlook: true, id }),
   cancel: () => invoke("cancel_sign_in"), problem: (e) => { note = { text: errorText(e), bad: true }; draw(); },
-  restart: () => { restarted = true; note = null; draw(); focusStep(); },
+  back: status.outlook_id && (() => showGuide(false)),
 });
+
+/** Opens the steps for one more mailbox. */
+export function addAccount(service) {
+  adding = service;
+  if (status) draw();
+}
 
 /** The step may be out of sight, and the button pressed is gone. */
 function focusStep() {

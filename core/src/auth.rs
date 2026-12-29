@@ -44,13 +44,14 @@ pub const GOOGLE: Service = Service {
     extra: &[("access_type", "offline"), ("prompt", "consent")],
 };
 
-/// Personal accounts only. For now just enough to see the folders.
+/// Personal accounts only. Reading, sending and sorting mail, and the names and
+/// colors of categories.
 pub const MICROSOFT: Service = Service {
     name: "Microsoft",
     auth_url: "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize",
     host: "localhost",
-    scope: "https://graph.microsoft.com/Mail.ReadBasic offline_access",
-    needs: ("Mail.ReadBasic", "mail"),
+    scope: "https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/MailboxSettings.ReadWrite https://graph.microsoft.com/User.Read offline_access",
+    needs: ("Mail.ReadWrite", "mail"),
     extra: &[("prompt", "select_account")],
 };
 pub const MICROSOFT_TOKEN_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
@@ -427,7 +428,7 @@ pub(crate) mod tests {
             assert!(ClientConfig::from_microsoft_id(bad).is_err());
         }
         let http = reqwest::Client::new();
-        for scope in ["Mail.ReadBasic", "https://graph.microsoft.com/Mail.ReadBasic"] {
+        for scope in ["Mail.ReadWrite", "https://graph.microsoft.com/Mail.ReadWrite"] {
             let reply: &str = format!(r#"{{"access_token":"a","refresh_token":"r","scope":"openid {scope}"}}"#).leak();
             let (token_url, seen) = serve(vec![(200, reply)]).await;
             let sign_in = SignIn::start(&MICROSOFT).await.unwrap();

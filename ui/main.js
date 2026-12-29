@@ -8,7 +8,7 @@ import { markPlaces, setUpDragging } from "./drag.js";
 import { dropWork, labelNow, moveNow, setUpWork, startWork, workChanged, workKey, working } from "./work.js";
 import { sizeLetter } from "./letter.js";
 import { setUpLayout } from "./layout.js";
-import { setUpAccounts } from "./accounts.js";
+import { addAccount, setUpAccounts } from "./accounts.js";
 import { openSettings, matchLook, setUpSettings } from "./settings.js";
 
 const VIEWS = { home: "Home", calendar: "Week", inbox: "Inbox", starred: "Starred", sent: "Sent", drafts: "Drafts", all: "All mail", spam: "Spam", trash: "Bin" };
@@ -128,7 +128,7 @@ function showWelcome(status, error, ended = false) {
   $("choose-client").textContent = status.has_client ? "Choose another…" : "Choose file…";
   $("sign-in").disabled = !status.has_client;
   $("cancel-sign-in").hidden = true;
-  // Not offered when Google itself ended the sign-in.
+  // Not offered when the service itself ended the sign-in.
   $("saved-sign-in").hidden = !status.has_sign_in || ended;
   $("welcome-error").textContent = error ?? "";
   $("welcome-error").hidden = !error;
@@ -193,7 +193,7 @@ async function signedOut(warning) {
   else showWelcome(status, warning);
 }
 
-/** Reports a problem, and returns to the sign-in page when Google ended the session. */
+/** Reports a problem, and returns to the sign-in page when the service ended the session. */
 async function failed(e) {
   if (e?.kind === "signed_out") {
     const status = await invoke("status").catch(() => ({ has_client: true, accounts: [] }));
@@ -1579,6 +1579,7 @@ $("sign-in").addEventListener("click", () => {
   $("welcome-error").hidden = true;
   enter("sign_in");
 });
+$("welcome-outlook").addEventListener("click", () => { openSettings(); addAccount("Outlook"); });
 $("cancel-sign-in").addEventListener("click", () => invoke("cancel_sign_in"));
 $("retry").addEventListener("click", () => enter("start"));
 $("open-sample").addEventListener("click", () => enter("open_sample"));

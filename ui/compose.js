@@ -2,6 +2,9 @@ import { $, h, invoke, listen, toast, errorText, fileSize, mailFrame, icon } fro
 import { setUpEditor, insertPhoto, syncToolbar, closePopover, showFormatting } from "./editor.js";
 
 const LIMIT = 25 * 1024 * 1024;
+// See MAX_MESSAGE in outlook.rs, which has the last word.
+const OUTLOOK_LIMIT = 2 * 1024 * 1024;
+const limits = (d) => accounts?.[d.mailbox]?.service === "Outlook" ? [OUTLOOK_LIMIT, "With Outlook, the app's limit is 2 MB for now."] : [LIMIT, "Gmail's limit is 25 MB."];
 
 // One message is open at a time; others wait in the sidebar.
 let current = null;
@@ -116,6 +119,7 @@ function showFiles() {
     h("span", { class: "name", title: name }, name), h("span", { class: "quiet" }, fileSize(size)),
     h("button", { type: "button", class: "plain", title: "Remove", "aria-label": `Remove ${name}`, onclick: remove }, "×"));
   const total = totalSize(save());
+  const [limit, reason] = limits(current);
   $("compose-files").replaceChildren(
     ...current.source_files.map((f) => chip(f.filename, f.size, null, () => {
       current.source_files = current.source_files.filter((x) => x !== f);
@@ -128,7 +132,7 @@ function showFiles() {
       showFiles();
       changed();
     })),
-    ...(total > LIMIT ? [h("li", { class: "error" }, `${fileSize(total)} in all. Gmail's limit is 25 MB.`)] : []));
+    ...(total > limit ? [h("li", { class: "error" }, `${fileSize(total)} in all. ${reason}`)] : []));
 }
 
 /** `inText` puts pictures in the message itself instead of beside it. */
@@ -162,7 +166,8 @@ async function add(files, inText) {
   showError();
   for (const f of files) {
     try {
-      if (f.size > LIMIT) throw { message: `“${f.name}” is over Gmail's limit of 25 MB` };
+      const [limit, reason] = limits(d);
+      if (f.size > limit) throw { message: `“${f.name}” is too large. ${reason}` };
       const bytes = await f.arrayBuffer().catch(() => { throw { message: `“${f.name}” could not be read. Folders cannot be attached.` }; });
       take(d, [await invoke("add_file", new Uint8Array(bytes), { headers: { "x-name": encodeURIComponent(f.name) } })], inText && f.type.startsWith("image/"));
     } catch (e) {

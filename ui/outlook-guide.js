@@ -3,21 +3,17 @@
 import { h, invoke } from "./util.js";
 
 let step = 0;
-let id = null; // the application ID as typed, until it is known to work
-let folders = null; // what the check found
+let id = ""; // the application ID as typed, until it is known to work
 
 const button = (label, run, extra = {}) => h("button", { type: "button", onclick: run, ...extra }, label);
 /** The ID in what was pasted, which may have more around it. */
 const idIn = (text) => text.match(/(?<![0-9a-f-])[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![0-9a-f-])/i)?.[0];
 
 /**
- * `use` has the saved ID, whether the browser is `waiting`, whether the last
- * check `failed`, and `redraw`, `check(id)`, `cancel` and `problem(error)`.
+ * `use` has whether the browser is `waiting`, whether the last sign-in `failed`,
+ * and `redraw`, `signIn(id)`, `cancel`, `problem(error)` and maybe `back`.
  */
 export function outlookGuide(use) {
-  id ??= use.saved ?? "";
-  if (use.saved && !folders && step === 0 && !use.failed) folders = [];
-  if (folders) return [finished(use)];
   const go = (to) => { step = to; use.redraw(); };
   const open = (page) => invoke("open_page", { page }).catch(use.problem);
   const next = (label = "Done, next step") => button(label, () => go(step + 1), { class: "primary" });
@@ -68,12 +64,12 @@ export function outlookGuide(use) {
       h("p", { class: "quiet" }, "Skip “Certificates & secrets”: this app needs no secret."),
       h("div", { class: "options" }, button("Open the registration page", () => open("entra")), next()),
     ]],
-    ["Check that it works", () => use.waiting ? [
+    ["Sign in", () => use.waiting ? [
       h("p", { role: "status" }, "Your browser is open. Sign in with your Outlook address and accept, then come back here."),
       h("div", { class: "options" }, button("Cancel", use.cancel)), trouble(),
     ] : [
-      h("p", {}, "Your browser opens for signing in with Microsoft. The app then asks for the names of your folders, and nothing else. It cannot change or send anything."),
-      h("div", { class: "options" }, idIn(id) ? button("Sign in and check", () => use.check(idIn(id)), { class: "primary" }) : button("Fill in the ID first", () => go(2))),
+      h("p", {}, "Your browser opens for signing in with Microsoft. It asks whether the app may read, change and send your mail; your inbox then opens here."),
+      h("div", { class: "options" }, idIn(id) ? button("Sign in with Microsoft", () => use.signIn(idIn(id)), { class: "primary" }) : button("Fill in the ID first", () => go(2))),
       use.failed ? trouble() : null,
     ]],
   ];
@@ -90,21 +86,11 @@ export function outlookGuide(use) {
   }
 
   return [
-    h("p", { class: "quiet" }, "This takes 10 to 15 minutes, once. It prepares the connection: showing Outlook mail in the app is still to be built, and follows when the check works."),
+    h("p", { class: "quiet" }, "Microsoft only lets registered apps read mail. This takes 10 to 15 minutes, once.", use.back ? " " : null, use.back ? button("Go back", use.back, { class: "link" }) : null),
     h("ol", { class: "guide" }, ...steps.map(([name, content], i) => h("li", { class: i < step ? "past" : null, "aria-current": i === step ? "step" : null },
       button(name, () => go(i), { class: "name", disabled: use.waiting ? "" : null }), i === step ? h("div", { class: "what" }, ...content().filter(Boolean)) : null))),
   ];
 }
-
-function finished(use) {
-  return h("div", { class: "what" },
-    h("p", { class: "said", role: "status" }, h("b", {}, "The connection to Outlook works.")),
-    folders.length ? h("p", {}, `Your folders: ${folders.join(", ")}.`) : null,
-    h("p", {}, "Tell Claude that it works. The next thing to build is showing your Outlook mail here. You will then sign in once more, because reading and sending need more permissions than this check."),
-    h("div", { class: "options" }, button("Check again", () => { folders = null; step = 4; use.restart(); }), button("Start the guide again", () => { folders = null; step = 0; id = ""; use.restart(); })));
-}
-
-export const guideWorked = (list) => { folders = list; };
 
 function copyable(text) {
   const copy = button("Copy", async () => {

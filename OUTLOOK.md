@@ -2,8 +2,9 @@
 
 The app leads you through these steps too: **Settings**, **Add Outlook**.
 
-For a personal account (outlook.com, hotmail.com, live.com). So far there is only a
-check that the sign-in works; the app shows Outlook only in its sample mailboxes.
+For a personal account (outlook.com, hotmail.com, live.com). Microsoft lets only
+registered apps read mail. If the app already offers **Sign in with Microsoft**, it has
+an application ID and you can skip all of this.
 
 These steps follow Microsoft's pages as of December 2026; names may differ slightly.
 
@@ -42,18 +43,11 @@ the way out is forwarding Outlook mail to Gmail.
 
 Do not create a client secret. A desktop app does not use one.
 
-## 4. Check it
+## 4. Sign in
 
-In the app: the last step of **Settings**, **Add Outlook**. Or in a terminal:
-
-```
-build-windows run -p mailcore --example outlook_check -- <application ID>
-```
-
-Your browser opens. Sign in there and accept. The check then lists your folder names
-and how many mails each holds. It can see who mail is from and its subject, but asks
-only for the folder list. It cannot change or send anything. The app keeps the ID if it
-works; the terminal command saves nothing.
+The last step of **Settings**, **Add Outlook**. Your browser opens; sign in there and
+accept. The app asks to read, change and send your mail, to see and change your
+categories, and to know your name and address. It keeps the ID once it works.
 
 | What you see | What to do |
 | --- | --- |
@@ -62,3 +56,10 @@ works; the terminal command saves nothing.
 | Something about "public client" | Under **Authentication**, **Settings**, turn on **Allow public client flows** |
 
 To take the permission back, remove the app at <https://account.live.com/consent/Manage>.
+
+## One ID for everybody
+
+An application ID is not a secret and works for every personal account. To let other
+people sign in without these steps, put it in `SHARED_ID` in `core/src/outlook.rs` and
+build the app again. The registration belongs to whoever made it: if it is deleted,
+nobody who uses that ID can sign in any more.
