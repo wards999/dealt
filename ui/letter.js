@@ -1,5 +1,6 @@
 // How large the text of letters is shown.
 let wanted = 17;
+const SMALLEST = 7; // Nobody writes a text to be read smaller than this.
 const known = new WeakMap(); // mail → the sizes it came with
 
 /** The sizes of all parts of a letter, and the one most of it is written in. Null for a newsletter: its text sits in tables. */
@@ -11,8 +12,9 @@ function sizesOf(doc) {
   const texts = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT);
   while (texts.nextNode()) {
     const [parent, length] = [texts.currentNode.parentElement, texts.currentNode.data.trim().length];
-    if (parent.closest("style, title")) continue;
     const px = size.get(parent);
+    // Adverts start with a line for the list of mails only, hidden or in letters of 1px.
+    if (parent.closest("style, title") || px < SMALLEST || parent.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) === false) continue;
     written.set(px, (written.get(px) ?? 0) + length);
     all += length;
     if (parent.closest("table")) inTables += length;
