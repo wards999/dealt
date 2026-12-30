@@ -236,6 +236,24 @@ impl Client {
         })
     }
 
+    /// The IDs of everything in the inbox, to see what has left it. `None` if
+    /// there is too much to ask for again and again. Reads no mail.
+    pub async fn inbox_ids(&self) -> Result<Option<Vec<String>>> {
+        const MOST_PAGES: usize = 10;
+        let (mut ids, mut next) = (Vec::new(), None);
+        for _ in 0..MOST_PAGES {
+            let mut query = vec![("maxResults", "500".to_string()), ("labelIds", "INBOX".to_string())];
+            query.extend(next.map(|t| ("pageToken", t)));
+            let found = self.get("threads".into(), query).await?;
+            ids.extend(found["threads"].as_array().into_iter().flatten().filter_map(|t| t["id"].as_str().map(String::from)));
+            next = found["nextPageToken"].as_str().map(String::from);
+            if next.is_none() {
+                return Ok(Some(ids));
+            }
+        }
+        Ok(None)
+    }
+
     async fn page(&self, query: Vec<(&'static str, String)>, in_trash: bool) -> Result<Page> {
         let found = self.get("threads".into(), query).await?;
         let empty = Vec::new();

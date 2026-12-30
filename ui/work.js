@@ -23,7 +23,7 @@ export function startWork({ name, ids, total = null, paged = false, takes = () =
   const known = use.threads();
   work = {
     name, total, paged, takes, leave, queue: [...ids], seen: new Set(known.map((t) => t.id)), newest: Math.max(0, ...known.map((t) => t.date_ms)),
-    now: null, moved: 0, history: [], arrived: new Set(), counts: { archive: 0, trash: 0, keep: 0, move_to_inbox: 0, move: 0 }, labelled: new Set(), unread: new Set(), shown: new Map(),
+    now: null, moved: 0, history: [], arrived: new Set(), counts: { archive: 0, trash: 0, keep: 0, move_to_inbox: 0, move: 0 }, labelled: new Set(), unread: new Set(), shown: new Map(), elsewhere: new Set(), turn: 0, dates: new Map(known.map((t) => [t.id, t.date_ms])),
     chips: [], chipsOf: new Map(), tagged: new Set(), known: [], ahead: null, busy: false,
   };
   $("app").classList.add("working");
@@ -66,10 +66,11 @@ export function stopWork() {
   leave();
 }
 
-/** Called when the list has changed: adds what belongs to the pile. */
-export function workChanged() {
+/** Called when the list has changed: adds what belongs to the pile. After a refresh, `end` is the date the list now goes back to. */
+export function workChanged(end = null) {
   if (!work) return;
   const w = work;
+  for (const t of use.threads()) w.dates.set(t.id, t.date_ms);
   // Read mail leaves a list of unread mail, but not while it is being dealt with.
   const gone = [];
   for (const [id, t] of w.shown) {
@@ -78,6 +79,11 @@ export function workChanged() {
     else if (id === w.now || w.queue.includes(id)) gone.push(t);
   }
   if (gone.length) use.restore(gone);
+  // Not shown yet and no longer in the list: dealt with somewhere else. But the
+  // oldest ones only move to the next page when new mail comes in.
+  const there = w.queue.filter((id) => end === null || use.row(id) || !(w.dates.get(id) > end));
+  if (w.total !== null) w.total -= w.queue.length - there.length;
+  w.queue = there;
   const came = use.threads().filter((t) => !w.seen.has(t.id) && !t.only_draft);
   const fresh = [];
   for (const t of came) {
@@ -96,6 +102,24 @@ export function workChanged() {
   draw();
 }
 
+/** The conversations still in the pile, or null without one. */
+export const pileIds = () => work && [...(work.now ? [work.now] : []), ...work.queue];
+/** Changes with everything the user decides. */
+export const workTurn = () => work?.turn ?? 0;
+export const workRedraw = () => draw();
+
+/** Takes out what was dealt with somewhere else. The one being read stays, and is returned. */
+export function workGone(ids) {
+  const w = work;
+  if (!w) return null;
+  const before = w.queue.length;
+  w.queue = w.queue.filter((id) => !ids.includes(id));
+  if (w.total !== null) w.total -= before - w.queue.length;
+  if (!ids.includes(w.now)) return null;
+  w.elsewhere.add(w.now);
+  return w.now;
+}
+
 const left = (w) => w.queue.length + (w.now ? 1 : 0);
 /** How many are still to come, also those not loaded yet. */
 function remaining(w) {
@@ -108,7 +132,7 @@ async function next() {
   w.hero = placeOf($("thread").querySelector(".hero")) ?? w.hero;
   w.now = null;
   w.finished = false;
-  const skip = () => { while (w.queue.length && !use.row(w.queue[0])) w.queue.shift(); };
+  const skip = () => { while (w.queue.length && !use.row(w.queue[0])) { w.queue.shift(); if (w.total !== null) w.total--; } };
   skip();
   if (!w.queue.length && w.paged && use.hasMore()) {
     w.busy = true;
@@ -159,6 +183,7 @@ function arrive() {
 function decide(kind, ids = [work.now], to = null) {
   const w = work;
   if (w.busy || !w.now) return;
+  w.turn++;
   const step = { kind, now: w.now, items: ids.map((id) => ({ ...use.row(id) })) };
   const count = kind === "mark_unread" ? "keep" : kind;
   step.back = () => {
@@ -213,6 +238,7 @@ async function undo(step = work.history.at(-1)) {
   const w = work;
   if (!step || w.busy) return;
   w.busy = true;
+  w.turn++;
   w.history.splice(w.history.indexOf(step), 1);
   draw();
   const run = await step.undo;
@@ -356,7 +382,8 @@ function draw() {
   // In the subject's own box, so that the subject does not move down for it.
   $("thread").querySelector(".alike")?.remove();
   $("thread").querySelector(".state")?.remove();
-  $("thread").querySelector(".hero")?.prepend(h("div", { class: w.unread.has(t.id) ? "state new" : "state" }, w.unread.has(t.id) ? "New" : "Read before"));
+  $("thread").querySelector(".hero")?.prepend(w.elsewhere.has(t.id) && !t.in_inbox ? h("div", { class: "state" }, "Already dealt with elsewhere")
+    : h("div", { class: w.unread.has(t.id) ? "state new" : "state" }, w.unread.has(t.id) ? "New" : "Read before"));
   if (same.length) $("thread").querySelector(".hero")?.append(h("div", { class: "alike" }, h("span", {}, `${same.length} more from ${person.name}`),
       t.in_inbox ? everyone(`Archive all ${same.length + 1}`, "archive") : null,
       use.canMove() ? h("button", { type: "button", onclick: () => use.chooseMove([w.now, ...same]) }, `Move all ${same.length + 1}…`) : null, everyone(`Delete all ${same.length + 1}`, "trash")));

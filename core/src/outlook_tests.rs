@@ -418,6 +418,8 @@ async fn paging_skips_and_repeats_nothing() {
             w.add(&format!("c{}", i % 120), "F-inbox", 10 + i / 3, mime(ANN, ME, &format!("n{i}"), "x"));
         }
     };
+    let (c, _w) = open(fill).await;
+    assert_eq!(c.inbox_ids().await.unwrap().unwrap().len(), 120);
     for search in ["", "x"] {
         let (c, w) = open(fill).await;
         let (mut seen, mut page) = (Vec::new(), None);

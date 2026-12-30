@@ -5,7 +5,7 @@ import { drawHome, partOf, PLACES, unfold } from "./home.js";
 import { openPalette } from "./palette.js";
 import { calendar, dayName, drawCalendar, loadDays, onSomeDay, sameDay, searchFor, showToday, turnWeek } from "./calendar.js";
 import { markPlaces, setUpDragging } from "./drag.js";
-import { dropWork, labelNow, moveNow, setUpWork, startWork, workChanged, workKey, working } from "./work.js";
+import { dropWork, labelNow, moveNow, setUpWork, startWork, workChanged, workKey, working, pileIds, workTurn, workGone, workRedraw } from "./work.js";
 import { sizeLetter } from "./letter.js";
 import { setUpLayout } from "./layout.js";
 import { addAccount, setUpAccounts } from "./accounts.js";
@@ -716,7 +716,36 @@ async function check() {
   await watch();
   // Reading all the days again and again would use up what Gmail allows.
   if (atCalendar()) return calendar.loading ? undefined : loadCalendar({ quiet: true, today: true });
-  refresh(true);
+  await refresh(true);
+  dropGone().catch(() => {}); // The refresh reports trouble.
+}
+
+/** Takes out what was archived or deleted somewhere else, where a refresh does not show it: in a pile, and after the first page. */
+async function dropGone() {
+  const inbox = atHome() || view === "inbox" && (!search || search.startsWith("in:inbox"));
+  const pile = pileIds();
+  if (!inbox || !pile && pages <= 1) return;
+  const [from, run, turn] = [accounts, listRun, workTurn()];
+  const maybe = threads.filter((t) => t.in_inbox && (!pile || pile.includes(t.id)));
+  const gone = [];
+  for (const box of new Set(maybe.map((t) => t.mailbox))) {
+    const ids = await ask(box, "inbox_ids");
+    if (!ids) continue;
+    const there = new Set(ids);
+    gone.push(...maybe.filter((t) => t.mailbox === box && !there.has(t.id)));
+  }
+  // What the user did meanwhile may be the reason. There is a next time.
+  if (!gone.length || from !== accounts || run !== listRun || turn !== workTurn()) return;
+  const ids = gone.map((t) => t.id);
+  const at = threads[cursor]?.id;
+  for (const t of gone) t.in_inbox = false;
+  const keep = workGone(ids);
+  threads = threads.filter((t) => !ids.includes(t.id) || t.id === keep);
+  cursor = threads.findIndex((t) => t.id === at);
+  for (const id of ids) checked.delete(id);
+  dealtWith(ids);
+  drawList();
+  workRedraw();
 }
 
 // ---------- Working through a pile ----------
@@ -776,7 +805,7 @@ async function refresh(quiet, sent = false) {
     for (const id of checked) if (!row(id)) checked.delete(id);
     drawList();
     drawThreadLabels();
-    workChanged();
+    workChanged(next ? Math.max(...oldest) : 0);
     countUnread();
     const now = open && row(open.thread.id);
     if (now && now.message_count > open.thread.messages.filter((m) => !m.labels.includes("DRAFT")).length) {

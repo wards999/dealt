@@ -44,6 +44,7 @@ fn main() {
             commands::install_update,
             commands::list,
             commands::peek,
+            commands::inbox_ids,
             commands::home,
             commands::sort_thread,
             commands::sort_sender,

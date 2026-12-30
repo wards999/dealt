@@ -91,7 +91,9 @@ much an app may read per minute; `+20 of 37` below them shows the next 20 in the
 
 ## New mail
 
-The app looks for new mail every 30 seconds and when you come back to it. New mail
+The app looks for new mail every 30 seconds and when you come back to it. That also
+shows what was read, archived or deleted elsewhere, such as on Gmail's site; in Week
+only for today, until you press the refresh button. New mail
 shows at the top of the window in any view, and the taskbar button gets a dot and
 flashes. It sends no system notifications, because Windows would store their text.
 

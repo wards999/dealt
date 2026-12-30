@@ -395,6 +395,11 @@ pub async fn peek(app: Shared<'_>, mailbox: usize, search: String, show: usize) 
     check(&app, mailbox, app.client(mailbox)?.peek(&search, show).await)
 }
 
+#[tauri::command]
+pub async fn inbox_ids(app: Shared<'_>, mailbox: usize) -> Result<Option<Vec<String>>> {
+    check(&app, mailbox, app.client(mailbox)?.inbox_ids().await)
+}
+
 /// Runs `work` on what the user sorted by hand, reading the file if needed.
 /// The sample mailbox starts afresh every time.
 fn with_choices<T>(app: &App, handle: &AppHandle, work: impl FnOnce(&mut Choices) -> Result<T>) -> Result<T> {
