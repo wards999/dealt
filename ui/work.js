@@ -198,6 +198,7 @@ function decide(kind, ids = [work.now], to = null) {
     w.moved -= ids.length;
     use.restore(step.items);
     // It is there already if an answer brought it back.
+    if (w.total !== null) w.total -= ids.filter((id) => id === w.now || w.queue.includes(id)).length;
     const back = ids.filter((id) => id !== w.now);
     w.queue = [...back, ...w.queue.filter((id) => !back.includes(id))];
   };
