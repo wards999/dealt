@@ -24,6 +24,7 @@ export function startWork({ name, ids, total = null, paged = false, takes = () =
   work = {
     name, total, paged, takes, leave, queue: [...ids], seen: new Set(known.map((t) => t.id)), newest: Math.max(0, ...known.map((t) => t.date_ms)),
     now: null, moved: 0, history: [], arrived: new Set(), counts: { archive: 0, trash: 0, keep: 0, move_to_inbox: 0, move: 0 }, labelled: new Set(), unread: new Set(), shown: new Map(), elsewhere: new Set(), turn: 0, dates: new Map(known.map((t) => [t.id, t.date_ms])),
+    last: new Map(known.map((t) => [t.id, t.last_message_id])),
     chips: [], chipsOf: new Map(), tagged: new Set(), known: [], ahead: null, busy: false,
   };
   $("app").classList.add("working");
@@ -86,6 +87,12 @@ export function workChanged(end = null) {
   w.queue = there;
   const came = use.threads().filter((t) => !w.seen.has(t.id) && !t.only_draft);
   const fresh = [];
+  for (const t of use.threads()) {
+    // An answer to one already dealt with. What the user wrote is not unread.
+    const answered = w.seen.has(t.id) && w.last.has(t.id) && w.last.get(t.id) !== t.last_message_id && t.unread && !came.includes(t);
+    if (answered && t.id !== w.now && !w.queue.includes(t.id)) fresh.push(t.id);
+    w.last.set(t.id, t.last_message_id);
+  }
   for (const t of came) {
     w.seen.add(t.id);
     if (!w.takes(t)) continue;
@@ -190,7 +197,9 @@ function decide(kind, ids = [work.now], to = null) {
     w.counts[count] -= ids.length;
     w.moved -= ids.length;
     use.restore(step.items);
-    w.queue.unshift(...ids);
+    // It is there already if an answer brought it back.
+    const back = ids.filter((id) => id !== w.now);
+    w.queue = [...back, ...w.queue.filter((id) => !back.includes(id))];
   };
   step.undo = kind === "keep" ? Promise.resolve(null) : to ? use.move(ids, to) : use.act(kind, ids);
   w.history.push(step);
@@ -247,6 +256,7 @@ async function undo(step = work.history.at(-1)) {
   if (work !== w) return;
   if (step.kind === "label") return draw();
   if (w.now) w.queue.unshift(w.now);
+  w.now = null;
   if (run !== false) step.back();
   next();
 }
@@ -266,6 +276,7 @@ async function previous(step = passed(work)) {
   w.busy = false;
   if (work !== w) return;
   if (w.now) w.queue.unshift(w.now);
+  w.now = null;
   // Its row may have left the list, but is otherwise newer than this copy.
   step.items = step.items.filter((t) => !use.row(t.id)).map((t) => ({ ...t, unread: step.kind === "mark_unread" }));
   step.back();
